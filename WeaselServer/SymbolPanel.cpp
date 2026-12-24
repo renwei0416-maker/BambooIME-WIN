@@ -196,6 +196,19 @@ bool InjectUnicodeText(const std::wstring& text) {
   return sent == total;
 }
 
+// n16q: the symbol panel always uses the status bar's black surface with
+// white glyphs, regardless of whether the active theme is light or dark.
+SymbolTheme StatusBarPanelTheme() {
+  SymbolTheme theme;
+  theme.back = RGB(35, 35, 39);     // WeaselStatusBar kBarBackground
+  theme.key_bg = RGB(47, 47, 53);   // group popup / confirm surface
+  theme.text = RGB(255, 255, 255);  // symbols and tab labels
+  theme.key_text = RGB(255, 255, 255);
+  theme.sub = RGB(166, 166, 174);   // secondary labels and dividers
+  theme.accent = RGB(76, 175, 80);  // tender green, like the active button
+  return theme;
+}
+
 void FillTabArrow(Gdiplus::Graphics& g, const RECT& rect, COLORREF color,
                   BYTE alpha, float scale) {
   const float cx = (rect.left + rect.right) * 0.5f;
@@ -438,12 +451,20 @@ void SymbolPanel::UpdateLayout() {
   const int pad = static_cast<int>(std::lround(8.f * s));
   const int tab_top = static_cast<int>(std::lround(4.f * s));
   const int tab_h = static_cast<int>(std::lround(32.f * s));
+  // n16q: reserve a square exit button at the far right of the tab row.
+  const int outer_right = m_width - pad;
+  m_exit_rect.left = outer_right - tab_h;
+  m_exit_rect.top = tab_top;
+  m_exit_rect.right = outer_right;
+  m_exit_rect.bottom = tab_top + tab_h;
   m_tab_bar.left = pad;
   m_tab_bar.top = tab_top;
-  m_tab_bar.right = m_width - pad;
+  m_tab_bar.right =
+      (std::max)(m_tab_bar.left,
+                 m_exit_rect.left - static_cast<int>(std::lround(4.f * s)));
   m_tab_bar.bottom = tab_top + tab_h;
-    m_tab_strip_width =
-        (std::max)(0, static_cast<int>(m_tab_bar.right - m_tab_bar.left));
+  m_tab_strip_width =
+      (std::max)(0, static_cast<int>(m_tab_bar.right - m_tab_bar.left));
   m_grid_rect.left = pad;
   m_grid_rect.top = m_tab_bar.bottom + static_cast<int>(std::lround(3.f * s));
   m_grid_rect.right = m_width - pad;
@@ -762,6 +783,8 @@ void SymbolPanel::ShowAt(const RECT& anchor_screen_rect) {
   m_toast_until = 0;
   m_hover_tab = m_hover_arrow = m_hover_item = -1;
   m_pressed_item = m_pressed_tab = m_pressed_arrow = -1;
+  m_hover_exit = false;
+  m_pressed_exit = false;
   m_tab_pointer_down = false;
   m_tab_dragging = false;
   m_tab_drag_moved = false;
@@ -801,6 +824,8 @@ void SymbolPanel::Hide() {
   m_pressed_tab = -1;
   m_pressed_arrow = -1;
   m_pressed_item = -1;
+  m_hover_exit = false;
+  m_pressed_exit = false;
   m_popup_pressed = -1;
   m_confirm_pressed = 0;
   if (IsWindowVisible(m_hwnd))
@@ -820,6 +845,8 @@ void SymbolPanel::GotoPage(int page, int group) {
   m_scroll = 0;
   m_hover_item = -1;
   m_pressed_item = -1;
+  m_hover_exit = false;
+  m_pressed_exit = false;
   m_group_popup_open = false;
   m_confirm_open = false;
   m_popup_hover = -1;
@@ -945,6 +972,11 @@ void SymbolPanel::UpdateHover(POINT client) {
   if (!m_tab_pointer_down && !in_strip &&
       PtInRect(&m_grid_rect, client))
     hover_item = ItemAt(client);
+  const bool hover_exit = PtInRect(&m_exit_rect, client) != FALSE;
+  if (hover_exit != m_hover_exit) {
+    m_hover_exit = hover_exit;
+    changed = true;
+  }
   if (hover_tab != m_hover_tab) {
     m_hover_tab = hover_tab;
     changed = true;
@@ -1045,7 +1077,7 @@ void SymbolPanel::Draw(Gdiplus::Graphics& g, int width, int height) {
     RebuildTabs(false);
     UpdateScrollRange();
   }
-  const SymbolTheme theme = LoadSymbolTheme(m_ui.style());
+  const SymbolTheme theme = StatusBarPanelTheme();
   const float s = m_scale;
 
   Gdiplus::GraphicsPath panel_path;
@@ -1119,6 +1151,7 @@ void SymbolPanel::Draw(Gdiplus::Graphics& g, int width, int height) {
       g.Restore(state);
     }
   }
+  DrawExitButton(g);
   {
     Gdiplus::SolidBrush divider(bamboo_popup::ToColor(theme.sub, 0x3C));
     g.FillRectangle(&divider, (REAL)m_grid_rect.left,
@@ -1135,8 +1168,35 @@ void SymbolPanel::Draw(Gdiplus::Graphics& g, int width, int height) {
   DrawToast(g);
 }
 
+void SymbolPanel::DrawExitButton(Gdiplus::Graphics& g) {
+  const SymbolTheme theme = StatusBarPanelTheme();
+  const float s = m_scale;
+  const RECT rc = m_exit_rect;
+  if (rc.right <= rc.left || rc.bottom <= rc.top)
+    return;
+  if (m_hover_exit || m_pressed_exit) {
+    RECT highlight = rc;
+    highlight.left += static_cast<int>(std::lround(1.f * s));
+    highlight.right -= static_cast<int>(std::lround(1.f * s));
+    highlight.top += static_cast<int>(std::lround(2.f * s));
+    highlight.bottom -= static_cast<int>(std::lround(4.f * s));
+    bamboo_popup::FillRoundRect(g, highlight, 6.f * s, theme.accent,
+                                m_pressed_exit ? 0x38 : 0x22);
+  }
+  // A white X drawn with two round-capped strokes so it reads at any DPI.
+  const float cx = (rc.left + rc.right) * 0.5f;
+  const float cy = (rc.top + rc.bottom) * 0.5f;
+  const float arm = 5.5f * s;
+  Gdiplus::Pen pen(bamboo_popup::ToColor(theme.text),
+                   (std::max)(1.8f, 1.8f * s));
+  pen.SetStartCap(Gdiplus::LineCapRound);
+  pen.SetEndCap(Gdiplus::LineCapRound);
+  g.DrawLine(&pen, cx - arm, cy - arm, cx + arm, cy + arm);
+  g.DrawLine(&pen, cx - arm, cy + arm, cx + arm, cy - arm);
+}
+
 void SymbolPanel::DrawGrid(Gdiplus::Graphics& g) {
-  const SymbolTheme theme = LoadSymbolTheme(m_ui.style());
+  const SymbolTheme theme = StatusBarPanelTheme();
   const float s = m_scale;
   const RECT area = m_grid_rect;
   const int view_w = area.right - area.left;
@@ -1291,7 +1351,7 @@ void SymbolPanel::DrawGrid(Gdiplus::Graphics& g) {
 void SymbolPanel::DrawGroupPopup(Gdiplus::Graphics& g,
                                  int width,
                                  int height) {
-  const SymbolTheme theme = LoadSymbolTheme(m_ui.style());
+  const SymbolTheme theme = StatusBarPanelTheme();
   const float s = m_scale;
   Gdiplus::SolidBrush scrim(Gdiplus::Color(0x66, 0, 0, 0));
   g.FillRectangle(&scrim, 0, 0, width, height);
@@ -1397,7 +1457,7 @@ void SymbolPanel::DrawGroupPopup(Gdiplus::Graphics& g,
 }
 
 void SymbolPanel::DrawConfirmDialog(Gdiplus::Graphics& g) {
-  const SymbolTheme theme = LoadSymbolTheme(m_ui.style());
+  const SymbolTheme theme = StatusBarPanelTheme();
   const float s = m_scale;
   Gdiplus::SolidBrush scrim(Gdiplus::Color(0x66, 0, 0, 0));
   g.FillRectangle(&scrim, 0.f, 0.f, (REAL)m_width, (REAL)m_height);
@@ -1487,7 +1547,7 @@ void SymbolPanel::DrawConfirmDialog(Gdiplus::Graphics& g) {
 void SymbolPanel::DrawToast(Gdiplus::Graphics& g) {
   if (m_toast.empty())
     return;
-  const SymbolTheme theme = LoadSymbolTheme(m_ui.style());
+  const SymbolTheme theme = StatusBarPanelTheme();
   const float s = m_scale;
   Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
   Gdiplus::FontFamily segoe(L"Segoe UI");
@@ -1555,12 +1615,13 @@ LRESULT SymbolPanel::HandleMessage(UINT message,
     case WM_MOUSELEAVE:
       m_tracking_mouse = false;
       if (m_hover_tab != -1 || m_hover_arrow != -1 || m_hover_item != -1 ||
-          m_popup_hover != -1 || m_confirm_hover != 0) {
+          m_popup_hover != -1 || m_confirm_hover != 0 || m_hover_exit) {
         m_hover_tab = -1;
         m_hover_arrow = -1;
         m_hover_item = -1;
         m_popup_hover = -1;
         m_confirm_hover = 0;
+        m_hover_exit = false;
         Paint();
       }
       return 0;
@@ -1574,6 +1635,12 @@ LRESULT SymbolPanel::HandleMessage(UINT message,
       }
       if (m_group_popup_open) {
         m_popup_pressed = PopupItemAt(p);
+        return 0;
+      }
+      if (PtInRect(&m_exit_rect, p)) {
+        m_pressed_exit = true;
+        m_hover_exit = true;
+        Paint();
         return 0;
       }
       if (p.y >= m_tab_bar.top && p.y < m_tab_bar.bottom &&
@@ -1642,6 +1709,15 @@ LRESULT SymbolPanel::HandleMessage(UINT message,
         } else {
           Paint();
         }
+        return 0;
+      }
+      if (m_pressed_exit) {
+        const bool inside = PtInRect(&m_exit_rect, p) != FALSE;
+        m_pressed_exit = false;
+        m_hover_exit = inside;
+        Paint();
+        if (inside)
+          Hide();
         return 0;
       }
       if (m_tab_pointer_down) {
@@ -1768,6 +1844,7 @@ LRESULT SymbolPanel::HandleMessage(UINT message,
       m_pressed_tab = -1;
       m_pressed_arrow = -1;
       m_pressed_item = -1;
+      m_pressed_exit = false;
       m_popup_pressed = -1;
       m_confirm_pressed = 0;
       KillTimer(m_hwnd, kLongPressTimer);
@@ -2235,6 +2312,40 @@ int SymbolPanel::RunSelfTest() {
           L"Escape closes the popup but keeps the panel");
     panel.HandleMessage(WM_SYMBOL_ESCAPE, 0, 0);
     check(!panel.IsVisible(), L"Escape without overlay hides the panel");
+  }
+
+  // ---- exit button (n16q) --------------------------------------------------
+  {
+    panel.ShowAt(anchor);
+    check(panel.IsVisible(), L"panel shown for the exit button test");
+    const RECT r = panel.m_exit_rect;
+    const int pad = static_cast<int>(std::lround(8.f * s));
+    check(r.right == panel.m_width - pad,
+          L"exit button sits at the top-right corner");
+    check(r.left > panel.m_tab_bar.right && r.bottom <= panel.m_tab_bar.bottom,
+          L"exit button is outside the tab strip");
+    check(r.right - r.left >= static_cast<int>(std::lround(24.f * s)) &&
+              r.bottom - r.top >= static_cast<int>(std::lround(24.f * s)),
+          L"exit button is large enough to hit");
+    const POINT c = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    const POINT outside = {r.left - static_cast<int>(std::lround(2.f * s)),
+                           (r.top + r.bottom) / 2};
+    panel.HandleMessage(WM_MOUSEMOVE, 0, MAKELPARAM(c.x, c.y));
+    check(panel.m_hover_exit, L"hovering the exit button is tracked");
+    panel.HandleMessage(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(c.x, c.y));
+    check(panel.m_pressed_exit, L"pressing the exit button is tracked");
+    panel.HandleMessage(WM_LBUTTONUP, 0, MAKELPARAM(outside.x, outside.y));
+    check(panel.IsVisible() && !panel.m_pressed_exit && !panel.m_hover_exit,
+          L"releasing outside the exit button keeps the panel open");
+    panel.HandleMessage(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(outside.x, outside.y));
+    panel.HandleMessage(WM_LBUTTONUP, 0, MAKELPARAM(outside.x, outside.y));
+    check(panel.IsVisible(), L"clicking beside the exit button keeps the panel open");
+    panel.HandleMessage(WM_MOUSEMOVE, 0, MAKELPARAM(c.x, c.y));
+    panel.HandleMessage(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(c.x, c.y));
+    check(panel.m_pressed_exit, L"pressing the exit button again is tracked");
+    panel.HandleMessage(WM_LBUTTONUP, 0, MAKELPARAM(c.x, c.y));
+    check(!panel.m_pressed_exit && !panel.m_hover_exit && !panel.IsVisible(),
+          L"clicking the exit button closes the panel");
   }
 
   // ---- dismissal from another thread path ---------------------------------

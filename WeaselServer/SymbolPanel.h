@@ -106,6 +106,7 @@ class SymbolPanel {
   LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
   void Draw(Gdiplus::Graphics& graphics, int width, int height);
   void DrawGrid(Gdiplus::Graphics& graphics);
+  void DrawExitButton(Gdiplus::Graphics& graphics);
   void DrawGroupPopup(Gdiplus::Graphics& graphics, int width, int height);
   void DrawConfirmDialog(Gdiplus::Graphics& graphics);
   void DrawToast(Gdiplus::Graphics& graphics);
@@ -148,6 +149,7 @@ class SymbolPanel {
   int m_height = 0;
 
   RECT m_tab_bar = {0, 0, 0, 0};
+  RECT m_exit_rect = {0, 0, 0, 0};
   RECT m_grid_rect = {0, 0, 0, 0};
   int m_row_height = 46;
   int m_grid_columns = 6;
@@ -169,6 +171,8 @@ class SymbolPanel {
   int m_pressed_item = -1;
   int m_pressed_tab = -1;
   int m_pressed_arrow = -1;
+  bool m_hover_exit = false;
+  bool m_pressed_exit = false;
   bool m_tracking_mouse = false;
 
   // Tab strip press / drag / long-press.

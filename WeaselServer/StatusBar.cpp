@@ -24,11 +24,12 @@ const COLORREF kBarBackground = RGB(35, 35, 39);
 const COLORREF kBarBorder = RGB(72, 72, 79);
 const COLORREF kButtonHover = RGB(58, 58, 64);
 const COLORREF kButtonPressed = RGB(75, 75, 82);
-// Wine red for active/selected buttons.  Hover and pressed variants stay in
-// the same family so a pressed active button never flashes back to grey.
-const COLORREF kButtonActive = RGB(138, 43, 61);
-const COLORREF kButtonActiveHover = RGB(158, 52, 72);
-const COLORREF kButtonActivePressed = RGB(110, 32, 46);
+// Tender green for active/selected buttons (was wine red).  Hover and pressed
+// variants stay in the same family so a pressed active button never flashes
+// back to grey.
+const COLORREF kButtonActive = RGB(76, 175, 80);
+const COLORREF kButtonActiveHover = RGB(102, 187, 106);
+const COLORREF kButtonActivePressed = RGB(56, 142, 60);
 const COLORREF kTextNormal = RGB(232, 232, 236);
 const COLORREF kTextActive = RGB(255, 255, 255);
 const COLORREF kTextDisabled = RGB(126, 126, 134);
@@ -190,7 +191,8 @@ void DrawMicrophone(Gdiplus::Graphics& graphics, const RECT& rect,
   using namespace Gdiplus;
   const float cx = (rect.left + rect.right) * 0.5f;
   const float cy = (rect.top + rect.bottom) * 0.5f;
-  const float unit = (rect.bottom - rect.top) / 16.0f;
+  // Shrunk by one fifth: every length below is expressed in this 80% unit.
+  const float unit = (rect.bottom - rect.top) / 16.0f * 0.8f;
 
   SolidBrush brush(ToColor(color));
   GraphicsPath body;
@@ -213,7 +215,7 @@ void DrawMicrophone(Gdiplus::Graphics& graphics, const RECT& rect,
                     cx + 2.5f * unit, cy + 5.3f * unit);
 }
 
-// Downward-pointing triangle that opens the BambooIME triangle menu.  Built
+// Upward-pointing triangle that opens the BambooIME symbol panel.  Built
 // in units of the slot height like the other status-bar icons.
 void DrawTriangle(Gdiplus::Graphics& graphics, const RECT& rect,
                   COLORREF color) {
@@ -223,9 +225,9 @@ void DrawTriangle(Gdiplus::Graphics& graphics, const RECT& rect,
   const float unit = (rect.bottom - rect.top) / 16.0f;
   const float half_w = 3.7f * unit;
   const float half_h = 2.6f * unit;
-  PointF points[3] = {PointF(cx - half_w, cy - half_h * 0.7f),
-                      PointF(cx + half_w, cy - half_h * 0.7f),
-                      PointF(cx, cy + half_h * 1.3f)};
+  PointF points[3] = {PointF(cx - half_w, cy + half_h * 0.7f),
+                      PointF(cx + half_w, cy + half_h * 0.7f),
+                      PointF(cx, cy - half_h * 1.3f)};
   SolidBrush brush(ToColor(color));
   graphics.FillPolygon(&brush, points, 3);
 }
@@ -571,7 +573,9 @@ void WeaselStatusBar::UpdateLayout() {
 
   const int padding =
       (std::max)(1, static_cast<int>(std::lround(4.0f * m_scale)));
-  const int gap = (std::max)(1, static_cast<int>(std::lround(2.0f * m_scale)));
+  // Half the previous spacing between adjacent buttons (was 2.0 at 96 DPI);
+  // the total bar width shrinks with it because it is derived from the slots.
+  const int gap = (std::max)(1, static_cast<int>(std::lround(1.0f * m_scale)));
   const int height =
       (std::max)(24, static_cast<int>(std::lround(36.0f * m_scale)));
 
@@ -1307,6 +1311,71 @@ int WeaselStatusBar::RunSelfTest() {
           "gear rightmost, microphone left of it, triangle left of the microphone");
   }
 
+  // ---- n16q visual contract: half gap, narrower bar -------------------------
+  {
+    const int gap =
+        (std::max)(1, static_cast<int>(std::lround(1.0f * bar.m_scale)));
+    bool gaps_ok = bar.m_slot_rects.size() == 7;
+    for (size_t i = 1; i < bar.m_slot_rects.size(); ++i) {
+      if (bar.m_slot_rects[i].left - bar.m_slot_rects[i - 1].right != gap)
+        gaps_ok = false;
+    }
+    check(gaps_ok, "adjacent buttons are separated by the halved gap");
+    if (bar.m_dpi == 96)
+      check(bar.m_width == 262,
+            "status bar width shrinks to 262 px at 96 DPI (was 268)");
+  }
+
+  // Render the bar off-screen and inspect pixels: the triangle must point up
+  // and the microphone glyph must be drawn at 80%.
+  {
+    using namespace Gdiplus;
+    Bitmap bitmap(bar.m_width, bar.m_height, PixelFormat32bppPARGB);
+    Graphics graphics(&bitmap);
+    bar.Draw(graphics, bar.m_width, bar.m_height);
+    graphics.Flush(FlushIntentionSync);
+    auto brightness = [&](int x, int y) {
+      Color c;
+      if (bitmap.GetPixel(x, y, &c) != Ok)
+        return 0;
+      return static_cast<int>(c.GetR()) + c.GetG() + c.GetB();
+    };
+    {
+      const RECT& tri = bar.m_slot_rects[4];
+      const float u = (tri.bottom - tri.top) / 16.0f;
+      const int cx = (tri.left + tri.right) / 2;
+      const int cy = (tri.top + tri.bottom) / 2;
+      // Inside an upward triangle: the top apex and the lower-left corner.
+      const int apex = brightness(cx, cy - static_cast<int>(3.0f * u));
+      const int low_left = brightness(cx - static_cast<int>(2.5f * u),
+                                      cy + static_cast<int>(1.4f * u));
+      // Outside an upward triangle (would be lit by a downward one).
+      const int below = brightness(cx, cy + static_cast<int>(2.6f * u));
+      const int upper_left = brightness(cx - static_cast<int>(2.5f * u),
+                                        cy - static_cast<int>(2.2f * u));
+      check(apex > 300 && low_left > 300 && below < 300 && upper_left < 300,
+            "symbols triangle points up");
+    }
+    {
+      const RECT& mic = bar.m_slot_rects[5];
+      const float u = (mic.bottom - mic.top) / 16.0f;
+      int top = mic.bottom, bottom = mic.top;
+      for (int y = mic.top; y < mic.bottom; ++y) {
+        for (int x = mic.left; x < mic.right; ++x) {
+          if (brightness(x, y) > 300) {
+            top = (std::min)(top, y);
+            bottom = (std::max)(bottom, y);
+          }
+        }
+      }
+      const float height = static_cast<float>(bottom - top + 1);
+      // The pre-n16q glyph spanned 5.9u above and 5.3u below the centre plus a
+      // 1.35u pen = 12.55u.  At 80% that is ~10.04u.
+      check(height >= 9.0f * u && height <= 11.2f * u,
+            "microphone glyph is 80% of its previous size");
+    }
+  }
+
   // Exercise the real hit-testing/click path by sending button messages to
   // the hidden test window. The active ascii button is the first slot.
   {
@@ -1324,6 +1393,25 @@ int WeaselStatusBar::RunSelfTest() {
     check(find_view(L"ascii", ascii) && ascii.label == L"英" &&
               ascii.active,
           "ascii button shows 英 highlighted");
+    {
+      using namespace Gdiplus;
+      // sample the plain active state: a lingering hover would paint the
+      // lighter "active hover" green instead of the base highlight
+      bar.m_hover_button = -1;
+      bar.m_pressed_button = -1;
+      Bitmap bitmap(bar.m_width, bar.m_height, PixelFormat32bppPARGB);
+      Graphics graphics(&bitmap);
+      bar.Draw(graphics, bar.m_width, bar.m_height);
+      graphics.Flush(FlushIntentionSync);
+      const RECT& slot_rect = bar.m_slot_rects[0];
+      const int inset_x =
+          (std::max)(1, static_cast<int>(std::lround(4.0f * bar.m_scale)));
+      Color c;
+      bitmap.GetPixel(slot_rect.left + inset_x + 2,
+                      (slot_rect.top + slot_rect.bottom) / 2, &c);
+      check(c.GetR() == 76 && c.GetG() == 175 && c.GetB() == 80,
+            "active highlight is tender green RGB(76, 175, 80)");
+    }
     WeaselStatusBar::ButtonView punct;
     check(find_view(L"punct", punct) && punct.label == L",." &&
               !punct.enabled && punct.active,
