@@ -2,7 +2,7 @@
 
 > **Android 版仓库：** [https://github.com/renwei0416-maker/BambooIME](https://github.com/renwei0416-maker/BambooIME)
 
-Windows 中文输入法。以小狼毫（Rime for Windows / Weasel）0.18.0 为内核继续开发，预装万象拼音基础版，并自带一个独立的设置中心：方案管理（多方案包独立分开管理）、任意方案更新工具、主题与候选样式自由设置以及新建配色、自由的万象设置、词库与用户词便捷同步、原小狼毫用户数据一键迁移；大量的扩展绠能：输入回退、AI 助手、快捷动作、离线及在线语音输入等扩展能力也一并在 Windows 上原生实现，后续扩展功能正在开发将持续更新。
+Windows 中文输入法。以小狼毫（Rime for Windows / Weasel）0.18.0 为内核继续开发，预装万象拼音基础版，并自带一个独立的设置中心：方案管理（多方案包独立分开管理）、任意方案更新工具、主题与候选样式自由设置以及新建配色、自由的万象设置、词库与用户词便捷同步、原小狼毫用户数据一键迁移；大量的扩展功能：输入回退、AI 助手、快捷动作、离线及在线语音输入等扩展能力也一并在 Windows 上原生实现，后续扩展功能正在开发将持续更新。
 
 **相关仓库：** [Windows 版源码（当前仓库）](https://github.com/renwei0416-maker/BambooIME-WIN) · [国内镜像（CNB）](https://cnb.cool/renwei.co/BambooIME-WIN) · [Android 版](https://github.com/renwei0416-maker/BambooIME)
 
