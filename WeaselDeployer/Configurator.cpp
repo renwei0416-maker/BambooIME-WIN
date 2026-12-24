@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselDeployer.h"
 #include "Configurator.h"
 #include "SwitcherSettingsDialog.h"
@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cstdlib>
 #include "WeaselDeployer.h"
 
 namespace {
@@ -148,9 +149,9 @@ int Configurator::Run(bool installing) {
 }
 
 int Configurator::UpdateWorkspace(bool report_errors) {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerMutex");
   if (!hMutex) {
-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
+    LOG(ERROR) << "Error creating BambooIMEDeployerMutex.";
     return 1;
   }
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -189,10 +190,108 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   return 0;
 }
 
+int Configurator::ApplyCustomPatch(const std::wstring& patch_path,
+                                   const std::wstring& config_id) {
+  RimeLeversApi* api = GetLeversApi();
+  if (!api || !api->custom_settings_init) {
+    std::wcerr << L"levers module is unavailable." << std::endl;
+    return 1;
+  }
+  std::ifstream input(patch_path, std::ios::binary);
+  if (!input) {
+    std::wcerr << L"cannot open patch file: " << patch_path << std::endl;
+    return 1;
+  }
+  std::string id;
+  for (wchar_t ch : config_id) {
+    if (ch > 0x7f) {
+      std::wcerr << L"config id must be ASCII: " << config_id << std::endl;
+      return 1;
+    }
+    id.push_back(static_cast<char>(ch));
+  }
+  RimeCustomSettings* settings =
+      api->custom_settings_init(id.c_str(), "BambooIME");
+  if (!settings) {
+    std::wcerr << L"cannot open custom settings for " << config_id
+               << std::endl;
+    return 1;
+  }
+  int errors = 0;
+  int applied = 0;
+  std::string line;
+  while (std::getline(input, line)) {
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line.empty() || line[0] == '#')
+      continue;
+    size_t first = line.find('\t');
+    size_t second = first == std::string::npos
+                        ? std::string::npos
+                        : line.find('\t', first + 1);
+    if (first == std::string::npos || second == std::string::npos) {
+      ++errors;
+      continue;
+    }
+    std::string kind = line.substr(0, first);
+    std::string key = line.substr(first + 1, second - first - 1);
+    std::string value = line.substr(second + 1);
+    // TSV line format: <kind>\t<rime path>\t<value>
+    //   s -> string (colors such as 0xRRGGBB / 0xAARRGGBB are kept verbatim)
+    //   i -> int32
+    //   b -> bool ("true" / "false"; style/inline_preedit, style/vertical_text ...)
+    //   d -> double (style/font_point, style/alpha ...)
+    // List values (YAML sequences) are not expressible in this TSV format and
+    // are skipped with a warning on the generator side.
+    Bool ok = False;
+    if (kind == "s") {
+      ok = api->customize_string(settings, key.c_str(), value.c_str());
+    } else if (kind == "i") {
+      char* end = nullptr;
+      long number = std::strtol(value.c_str(), &end, 10);
+      if (end != value.c_str() && *end == '\0') {
+        ok = api->customize_int(settings, key.c_str(),
+                                static_cast<int>(number));
+      }
+    } else if (kind == "b") {
+      if (api->customize_bool &&
+          (value == "true" || value == "false")) {
+        ok = api->customize_bool(settings, key.c_str(),
+                                 value == "true" ? True : False);
+      }
+    } else if (kind == "d") {
+      if (api->customize_double) {
+        char* end = nullptr;
+        double number = std::strtod(value.c_str(), &end);
+        // Reject NaN / infinity so a bad TSV line cannot poison the config.
+        if (end != value.c_str() && *end == '\0' && number == number &&
+            number <= 1.0e30 && number >= -1.0e30) {
+          ok = api->customize_double(settings, key.c_str(), number);
+        }
+      }
+    }
+    if (ok)
+      ++applied;
+    else
+      ++errors;
+  }
+  Bool saved = api->save_settings(settings);
+  api->custom_settings_destroy(settings);
+  input.close();
+  std::wcout << L"BambooIME: applied " << applied
+             << L" setting(s), errors " << errors << std::endl;
+  if (errors > 0 || !saved) {
+    std::wcerr << L"failed to save custom settings for " << config_id
+               << std::endl;
+    return 1;
+  }
+  return UpdateWorkspace(false);
+}
+
 int Configurator::DictManagement() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerMutex");
   if (!hMutex) {
-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
+    LOG(ERROR) << "Error creating BambooIMEDeployerMutex.";
     return 1;
   }
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -253,9 +352,9 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
     return kDictCliUsageError;
   }
 
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerMutex");
   if (!hMutex) {
-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
+    LOG(ERROR) << "Error creating BambooIMEDeployerMutex.";
     return 1;
   }
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -342,9 +441,9 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
 }
 
 int Configurator::SyncUserData() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerMutex");
   if (!hMutex) {
-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
+    LOG(ERROR) << "Error creating BambooIMEDeployerMutex.";
     return 1;
   }
   if (GetLastError() == ERROR_ALREADY_EXISTS) {

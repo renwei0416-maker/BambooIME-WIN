@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "wanxiang-base",
+  "name": "万象拼音·基础版",
+  "version": "18.4.0",
+  "description": "BambooIME 预装方案。移植自 Android 版内置的万象拼音基础版，保留原方案结构与词库。",
+  "license": "CC BY 4.0",
+  "source": "BambooIME Android / schema-assets / wanxiang-base"
+}

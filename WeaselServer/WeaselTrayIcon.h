@@ -1,9 +1,11 @@
 #pragma once
 #include <WeaselUI.h>
 #include <WeaselIPC.h>
+#include <BambooMenu.h>
 #include "SystemTraySDK.h"
 
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 
 #define WM_WEASEL_TRAY_NOTIFY (WEASEL_IPC_LAST_COMMAND + 100)
@@ -83,6 +85,9 @@ class WeaselTrayIcon : public CSystemTray {
   std::wstring m_schema_zhung_icon;
   std::wstring m_schema_ascii_icon;
   bool m_disabled;
+  // Owns the owner-draw row storage referenced by the tray popup items while
+  // the menu is being tracked (and until the next CustomizeMenu/Destroy).
+  std::unique_ptr<bamboo_menu::MenuModel> m_menu_model;
 
   // Guarded by m_state_mutex.
   bool m_refresh_enabled = true;

@@ -5,18 +5,18 @@ rem Do not update packages; only download missing files.
 rem CAUTION: may suffer from incomplete downloads.
 rem set no_update=1
 
-rem Rime configuration manager and downloaded packages
-set plum_dir=%APPDATA%\plum
+rem Location of Rime configuration manager and downloaded packages
+rem set plum_dir=%APPDATA%\plum
 
-rem Location of Rime user directory
-rem set rime_dir=%APPDATA%\Rime
-
-set key=HKEY_CURRENT_USER\SOFTWARE\Rime\Weasel
-set name=RimeUserDir
-for /f "tokens=2*" %%a in ('reg query "%key%" /v "%name%"') do set rime_dir=%%b
+rem Location of the active BambooIME schema directory
+set key=HKEY_CURRENT_USER\SOFTWARE\BambooIME
+set "rime_root="
+set "rime_profile="
+for /f "tokens=2*" %%a in ('reg query "%key%" /v "BambooRoot" 2^>nul') do set "rime_root=%%b"
+for /f "tokens=2*" %%a in ('reg query "%key%" /v "BambooActiveProfile" 2^>nul') do set "rime_profile=%%b"
+if not defined rime_root set "rime_root=%APPDATA%\BambooIME"
+if not defined rime_profile set "rime_profile=wanxiang-base"
+set "rime_dir=%rime_root%\%rime_profile%"
 
 rem Disable /plum/ bash script; use batch installer only.
 rem set use_plum=0
-
-rem set git version as 2.45.1
-set git_version=2.45.1

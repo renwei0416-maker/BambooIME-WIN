@@ -1,4 +1,4 @@
-﻿// WeaselServer.cpp : main source file for WeaselServer.exe
+// WeaselServer.cpp : main source file for WeaselServer.exe
 //
 //	WTL MessageLoop 封装了消息循环. 实现了 getmessage/dispatchmessage....
 
@@ -9,12 +9,12 @@
 #include <WeaselUI.h>
 #include <RimeWithWeasel.h>
 #include <WeaselUtility.h>
-#include <winsparkle.h>
 #include <functional>
 #include <ShellScalingApi.h>
 #include <WinUser.h>
 #include <memory>
 #include <atlstr.h>
+#include "StatusBar.h"
 #pragma comment(lib, "Shcore.lib")
 CAppModule _Module;
 
@@ -63,6 +63,17 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
   hRes = _Module.Init(NULL, hInstance);
   ATLASSERT(SUCCEEDED(hRes));
 
+  // Preview and logic self-test modes are intentionally handled before the
+  // single-instance/client redirect below: they never touch Rime, the TSF
+  // session, or the user's running WeaselServer.
+  const int statusbar_result =
+      weasel::WeaselStatusBar::RunStatusBarCommand(lpstrCmdLine);
+  if (statusbar_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return statusbar_result;
+  }
+
   if (!wcscmp(L"/userdir", lpstrCmdLine)) {
     CreateDirectory(WeaselUserDataPath().c_str(), NULL);
     WeaselServerApp::explore(WeaselUserDataPath());
@@ -107,9 +118,10 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
       return 0;
   }
 
-  bool check_updates = !wcscmp(L"/update", lpstrCmdLine);
-  if (check_updates) {
-    WeaselServerApp::check_update();
+  if (!wcscmp(L"/update", lpstrCmdLine)) {
+    WeaselServerApp::execute(WeaselServerApp::install_dir() / L"BambooSettings.exe",
+                             L"/check-update");
+    return 0;
   }
 
   CreateDirectory(WeaselUserDataPath().c_str(), NULL);

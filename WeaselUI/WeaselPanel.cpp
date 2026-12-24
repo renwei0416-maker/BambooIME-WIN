@@ -456,7 +456,21 @@ void WeaselPanel::_UpdateOffsetY(CRect& arc, CRect& prc) {
   }
 }
 
-void WeaselPanel::DoPaint() {
+bool WeaselPanel::RenderToPixels(std::vector<uint8_t>& pixels,
+                                 int& width,
+                                 int& height) {
+  pixels.clear();
+  width = 0;
+  height = 0;
+  if (IsLoaderLockHeld() || !m_pD2D || !m_layout)
+    return false;
+  DoPaint(&pixels, &width, &height);
+  return !pixels.empty() && width > 0 && height > 0;
+}
+
+void WeaselPanel::DoPaint(std::vector<uint8_t>* capture,
+                          int* captureWidth,
+                          int* captureHeight) {
   if (IsLoaderLockHeld() || !m_pD2D || !m_layout)
     return;
   if (!m_pD2D->IsReady()) {
@@ -533,6 +547,52 @@ void WeaselPanel::DoPaint() {
     DEBUG << "EndDraw failed: " << HRESULTToString(hrEnd);
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
+    return;
+  }
+  if (capture) {
+    // Copy the composition swap-chain texture directly to CPU memory. The
+    // content is read before Present so no composition/presentation side
+    // effects are needed for a settings-card bitmap.
+    ComPtr<ID3D11Texture2D> backBuffer;
+    HRESULT hrBuffer =
+        m_pD2D->swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+    if (SUCCEEDED(hrBuffer) && backBuffer) {
+      D3D11_TEXTURE2D_DESC desc{};
+      backBuffer->GetDesc(&desc);
+      desc.Usage = D3D11_USAGE_STAGING;
+      desc.BindFlags = 0;
+      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+      desc.MiscFlags = 0;
+      ComPtr<ID3D11Texture2D> staging;
+      hrBuffer =
+          m_pD2D->direct3dDevice->CreateTexture2D(&desc, nullptr, &staging);
+      if (SUCCEEDED(hrBuffer) && staging) {
+        ComPtr<ID3D11DeviceContext> context;
+        m_pD2D->direct3dDevice->GetImmediateContext(&context);
+        if (context) {
+          context->CopyResource(staging.Get(), backBuffer.Get());
+          D3D11_MAPPED_SUBRESOURCE mapped{};
+          hrBuffer = context->Map(staging.Get(), 0, D3D11_MAP_READ, 0,
+                                  &mapped);
+          if (SUCCEEDED(hrBuffer)) {
+            const int width = static_cast<int>(desc.Width);
+            const int height = static_cast<int>(desc.Height);
+            capture->resize(static_cast<size_t>(width) * height * 4);
+            for (int row = 0; row < height; ++row) {
+              memcpy(capture->data() + static_cast<size_t>(row) * width * 4,
+                     static_cast<const uint8_t*>(mapped.pData) +
+                         static_cast<size_t>(row) * mapped.RowPitch,
+                     static_cast<size_t>(width) * 4);
+            }
+            if (captureWidth)
+              *captureWidth = width;
+            if (captureHeight)
+              *captureHeight = height;
+            context->Unmap(staging.Get(), 0);
+          }
+        }
+      }
+    }
     return;
   }
   // Make the swap chain available to the composition engine

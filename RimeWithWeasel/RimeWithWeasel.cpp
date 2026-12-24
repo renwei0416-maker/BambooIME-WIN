@@ -1,15 +1,22 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
 #include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
+#include <BambooAi.h>
+#include <BambooAiHttp.h>
+#include <BambooDiag.h>
+#include <BambooInject.h>
+#include <shellapi.h>
 
 #include <filesystem>
 #include <map>
 #include <array>
 #include <vector>
 #include <regex>
+#include <thread>
+#include <chrono>
 #include <rime_api.h>
 
 #define TRANSPARENT_COLOR 0x00000000
@@ -34,7 +41,8 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
       m_current_dark_mode(false),
       m_global_ascii_mode(false),
       m_show_notifications_time(1200),
-      _UpdateUICallback(NULL) {
+      _UpdateUICallback(NULL),
+      _ActivationCallback(NULL) {
   LOG(INFO) << "constructing RimeWithWeaselHandler";
   m_ui->InServer() = true;
   rime_api = rime_get_api();
@@ -54,6 +62,7 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
 }
 
 RimeWithWeaselHandler::~RimeWithWeaselHandler() {
+  _BambooInjectStop();
   m_show_notifications.clear();
   m_session_status_map.clear();
   m_app_options.clear();
@@ -149,7 +158,8 @@ void RimeWithWeaselHandler::Initialize() {
 }
 
 void RimeWithWeaselHandler::Finalize() {
-  m_active_session = 0;
+  _BambooInjectStop();
+  _SetActiveSession(0);
   m_disabled = true;
   m_session_status_map.clear();
   LOG(INFO) << "Finalizing la rime.";
@@ -212,7 +222,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
   add_session = true;
   _UpdateUI(ipc_id);
   add_session = false;
-  m_active_session = ipc_id;
+  _SetActiveSession(ipc_id);
   return ipc_id;
 }
 
@@ -225,7 +235,7 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
   // TODO: force committing? otherwise current composition would be lost
   rime_api->destroy_session(to_session_id(ipc_id));
   m_session_status_map.erase(ipc_id);
-  m_active_session = 0;
+  _SetActiveSession(0);
   return 0;
 }
 
@@ -271,6 +281,30 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   if (m_disabled)
     return FALSE;
   RimeSessionId session_id = to_session_id(ipc_id);
+  // BambooIME（n16b）: AI 助手——组合键 / 触发码 / 双击发送键。命中时吞掉这一下。
+  // n16j 起发送文字全在服务端取（账本拼句 / 注入线程读剪贴板），不再给 TSF 挂指令。
+  if (_TryBambooAiKey(session_id, keyEvent)) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    _SetActiveSession(ipc_id);
+    return TRUE;
+  }
+  // BambooIME（n16c）: 快捷动作触发码。命中时清掉 pager，并把
+  // bamboo.keys / bamboo.revert 指令挂给 _Respond 发给 TSF 执行。
+  if (_TryBambooActionsKey(session_id, keyEvent)) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    _SetActiveSession(ipc_id);
+    return TRUE;
+  }
+  // BambooIME（n16a）: 输入回退触发码。命中时把 pager 清掉，改成下发
+  // bamboo.revert 指令给 TSF 去做真正的文本删除。
+  if (_TryBambooRevert(session_id, keyEvent)) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    _SetActiveSession(ipc_id);
+    return TRUE;
+  }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
@@ -289,7 +323,7 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   }
   _Respond(ipc_id, eat);
   _UpdateUI(ipc_id);
-  m_active_session = ipc_id;
+  _SetActiveSession(ipc_id);
   return (BOOL)handled;
 }
 
@@ -299,7 +333,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
     return;
   rime_api->commit_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
-  m_active_session = ipc_id;
+  _SetActiveSession(ipc_id);
 }
 
 void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
@@ -308,7 +342,7 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
     return;
   rime_api->clear_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
-  m_active_session = ipc_id;
+  _SetActiveSession(ipc_id);
 }
 
 void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
@@ -351,14 +385,14 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
   if (m_disabled)
     return;
   _UpdateUI(ipc_id);
-  m_active_session = ipc_id;
+  _SetActiveSession(ipc_id);
 }
 
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
   if (m_ui)
     m_ui->Hide();
-  m_active_session = 0;
+  _SetActiveSession(0);
   if (!m_disabled && RIME_API_AVAILABLE(rime_api, cleanup_stale_sessions))
     rime_api->cleanup_stale_sessions();
 }
@@ -374,7 +408,7 @@ void RimeWithWeaselHandler::UpdateInputPosition(RECT const& rc,
     return;
   if (m_active_session != ipc_id) {
     _UpdateUI(ipc_id);
-    m_active_session = ipc_id;
+    _SetActiveSession(ipc_id);
   }
 }
 
@@ -513,8 +547,21 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
   _UpdateUICallback = cb;
 }
 
+void RimeWithWeaselHandler::OnActivationChanged(
+    std::function<void(bool)> const& cb) {
+  _ActivationCallback = cb;
+}
+
+void RimeWithWeaselHandler::_SetActiveSession(WeaselSessionId ipc_id) {
+  if (m_active_session == ipc_id)
+    return;
+  m_active_session = ipc_id;
+  if (_ActivationCallback)
+    _ActivationCallback(ipc_id != 0);
+}
+
 bool RimeWithWeaselHandler::_IsDeployerRunning() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerMutex");
   bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
   if (hMutex) {
     CloseHandle(hMutex);
@@ -695,14 +742,14 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
     else if (m_message_value == "failure") {
       if (GetThreadUILanguage() ==
           MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
-        tips = L"有錯誤，請查看日誌 %TEMP%\\rime.weasel\\rime.weasel.*.INFO";
+        tips = L"有錯誤，請查看日誌 %TEMP%\\BambooIME\\rime.weasel\\rime.weasel.*.INFO";
       else if (GetThreadUILanguage() ==
                MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
-        tips = L"有错误，请查看日志 %TEMP%\\rime.weasel\\rime.weasel.*.INFO";
+        tips = L"有错误，请查看日志 %TEMP%\\BambooIME\\rime.weasel\\rime.weasel.*.INFO";
       else
         tips =
             L"There is an error, please check the logs "
-            L"%TEMP%\\rime.weasel\\rime.weasel.*.INFO";
+            L"%TEMP%\\BambooIME\\rime.weasel\\rime.weasel.*.INFO";
     }
   } else if (m_message_type == "schema") {
     tips = /*L"【" + */ status.schema_name /* + L"】"*/;
@@ -758,6 +805,12 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     actions.push_back("commit");
     std::wstring commit_text_w = escape_string(u8tow(commit.text));
     body.append(L"commit=").append(commit_text_w).append(L"\n");
+    // BambooIME（n16a）: 所有经由 Rime 上屏的文字（候选、空格、标点、原始
+    // 输入提交等）都记进回退账本，只用于「输入回退」，不作为 AI 来源。
+    {
+      std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+      m_bamboo_ledger.Record(u8tow(commit.text));
+    }
     rime_api->free_commit(&commit);
   }
 
@@ -920,6 +973,17 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     session_status.__synced = true;
   }
 
+  // BambooIME（n16f）: 回退/删除类的 bamboo.revert 不再下发给 TSF——真机上 TSF 的
+  // 文本编辑会话从未执行（诊断日志只有 server 的 result deleted=-1）。改由
+  // _ScheduleBambooBackspace 在后台线程直接 SendInput(VK_BACK)。
+// BambooIME（n16b）: 挂起的 AI 指令。n16j 起 AI 不再设置它（文字改在服务端取），
+// 保留这段是为兼容其它仍可能挂起 bamboo.* 指令的路径。
+  if (!m_bamboo_pending_ai.empty()) {
+    actions.push_back("bamboo");
+    body.append(m_bamboo_pending_ai);
+  }
+  // BambooIME（n16f）: bamboo.keys 同样改由服务端 _ScheduleBambooKeys 注入。
+
   // summarize: send header first to avoid vector head-insert cost
   std::wstring header;
   if (actions.empty()) {
@@ -940,6 +1004,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
   body.append(L".\n");
   if (!eat(body))
     return false;
+  m_bamboo_pending_ai.clear();
 
   return true;
 }
@@ -1443,6 +1508,7 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
     stat.schema_name = u8tow(status.schema_name);
     stat.schema_id = u8tow(status.schema_id);
     stat.ascii_mode = !!status.is_ascii_mode;
+    stat.ascii_punct = !!status.is_ascii_punct;
     stat.composing = !!status.is_composing;
     stat.disabled = !!status.is_disabled;
     stat.full_shape = !!status.is_full_shape;
@@ -1506,4 +1572,1081 @@ void RimeWithWeaselHandler::_UpdateInlinePreeditStatus(WeaselSessionId ipc_id) {
   rime_api->set_option(session_id, "inline_preedit", Bool(inline_preedit));
   // show soft cursor on weasel panel but not inline
   rime_api->set_option(session_id, "soft_cursor", Bool(!inline_preedit));
+}
+
+// ---------------------------------------------------------------------------
+// BambooIME（n16a）: 输入回退的 server 侧逻辑
+// ---------------------------------------------------------------------------
+
+void RimeWithWeaselHandler::OnBambooNotice(
+    std::function<void(const std::wstring&)> const& cb) {
+  _BambooNoticeCallback = cb;
+}
+
+void RimeWithWeaselHandler::_BambooNotice(unsigned notice) {
+  const wchar_t* text = weasel::bamboo::NoticeText(notice);
+  if (!text || !text[0])
+    return;
+  LOG(INFO) << "bamboo notice: id=" << notice;
+  if (_BambooNoticeCallback)
+    _BambooNoticeCallback(std::wstring(text));
+}
+
+bool RimeWithWeaselHandler::_TryBambooRevert(RimeSessionId session_id,
+                                             const weasel::KeyEvent& keyEvent) {
+  // 只响应干净的按键（不带 Ctrl/Alt/Win 等组合与释放事件）；
+  // 触发码的最后一个字符就是被键入的可打印 ASCII 字符本身。
+  if (keyEvent.mask & (ibus::Modifier::RELEASE_MASK |
+                       ibus::Modifier::CONTROL_MASK |
+                       ibus::Modifier::ALT_MASK |
+                       ibus::Modifier::SUPER_MASK |
+                       ibus::Modifier::META_MASK |
+                       ibus::Modifier::LOCK_MASK))
+    return false;
+  if (keyEvent.keycode < 0x21 || keyEvent.keycode > 0x7e)
+    return false;
+  const weasel::bamboo::ExtConfig& cfg = m_bamboo_config.Get();
+  if (!cfg.revert_enabled || cfg.revert_triggers.empty())
+    return false;
+  if (!RIME_API_AVAILABLE(rime_api, get_input))
+    return false;
+  const char* raw_utf8 = rime_api->get_input(session_id);
+  if (!raw_utf8 || !raw_utf8[0])
+    return false;
+  std::wstring raw = u8tow(raw_utf8);
+  if (raw.empty())
+    return false;
+  if (!weasel::bamboo::MatchRevertTrigger(cfg, raw,
+                                          static_cast<wchar_t>(keyEvent.keycode)))
+    return false;
+
+  // 命中触发码：丢掉 Rime 的原始输入，不再让这个键进入 pager。
+  rime_api->clear_composition(session_id);
+  LOG(INFO) << "bamboo revert trigger matched, raw units=" << raw.size();
+  weasel::bamboo::DiagLog(L"revert: trigger matched raw_units=" +
+                          std::to_wstring(raw.size()) + L" typed=0x" +
+                          std::to_wstring(keyEvent.keycode));
+
+  int code_points = 0;
+  int ledger_size = 0;
+  {
+    std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+    std::wstring expected;
+    if (m_bamboo_ledger.PeekTail(cfg.revert_max_code_points, &expected,
+                                 &code_points) &&
+        expected.empty())
+      code_points = 0;
+    ledger_size = m_bamboo_ledger.Size();
+  }
+  if (code_points > 0) {
+    // n16f：不再把 bamboo.revert 交给 TSF（真机上从未执行），改由服务端
+    // 后台线程直接 SendInput(VK_BACK) 退格，做法与 rime-actions 一致。
+    weasel::bamboo::DiagLog(L"revert: schedule code_points=" +
+                            std::to_wstring(code_points) + L" ledger=" +
+                            std::to_wstring(ledger_size));
+    _ScheduleBambooBackspace(code_points);
+  } else {
+    _BambooNotice(weasel::bamboo::kNoticeNothingToRevert);
+    weasel::bamboo::DiagLog(L"revert: nothing to revert ledger=" +
+                            std::to_wstring(ledger_size));
+  }
+  return true;
+}
+
+void RimeWithWeaselHandler::BambooRevertResult(int deleted,
+                                               WeaselSessionId ipc_id) {
+  LOG(INFO) << "bamboo revert result: deleted=" << deleted
+            << ", ipc_id=" << ipc_id;
+  std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+  weasel::bamboo::DiagLog(L"revert: result deleted=" +
+                          std::to_wstring(deleted) + L" ledger_before=" +
+                          std::to_wstring(m_bamboo_ledger.Size()));
+  if (deleted > 0) {
+    m_bamboo_ledger.Consume(deleted);
+  }
+  // n16e：光标处内容对不上（deleted<0）只提示「光标处内容已变化，未执行回退」，
+  // 不再清空账本——清账本会让用户紧接着再试时永远得到「没有可回退的内容」。
+  weasel::bamboo::DiagLog(L"revert: ledger_after=" +
+                          std::to_wstring(m_bamboo_ledger.Size()));
+}
+
+void RimeWithWeaselHandler::BambooNotice(DWORD notice, WeaselSessionId ipc_id) {
+  (void)ipc_id;
+  _BambooNotice(static_cast<unsigned>(notice));
+}
+
+void RimeWithWeaselHandler::BambooRecord(LPWSTR buffer) {
+  if (!buffer)
+    return;
+  std::wstring text(buffer);
+  if (!text.empty()) {
+    std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+    m_bamboo_ledger.Record(text);
+    LOG(INFO) << "bamboo external record: units=" << text.size();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// BambooIME（n16f）: 服务端 SendInput 注入（后台线程）
+// ---------------------------------------------------------------------------
+// 真机诊断（n16e 的 bamboo-diag.log）：服务端命中触发码下发了 bamboo.revert，
+// TSF 侧一条日志都没有，只有 server 的 result deleted=-1。所以 n16f 照
+// rime-actions 的做法：由 WeaselServer 后台线程等界面把 composition 清掉后，
+// 直接 SendInput(VK_BACK) 退格 / 按键序列（rime-actions actions.c：
+// FIRE_DELAY_MS 80、BATCH_SIZE 8、BATCH_GAP_MS 5，且只在后台线程发键）。
+// 注意：SendInput 会被 UIPI 挡住（目标窗口以管理员身份运行时收不到）。
+// ---------------------------------------------------------------------------
+
+namespace {
+
+void AppendInjectKeyEvent(std::vector<INPUT>* events, unsigned vk, bool up) {
+  INPUT in = {};
+  in.type = INPUT_KEYBOARD;
+  in.ki.wVk = static_cast<WORD>(vk);
+  in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+  events->push_back(in);
+}
+
+// 按 rime-actions 的批次发退格：每批 ≤ kInjectBackspaceBatch 个 down/up 对，
+// 批间 Sleep(kInjectBatchGapMs)。返回真正发出的退格个数；某批没发齐就停手，
+// 这一批不计入。只在后台线程调用（绝不在触发键的处理路径里发键）。
+int InjectBackspaces(int count) {
+  const std::vector<int> batches = weasel::bamboo::PlanBackspaceBatches(count);
+  int done = 0;
+  for (size_t b = 0; b < batches.size(); ++b) {
+    std::vector<INPUT> events;
+    events.reserve(static_cast<size_t>(batches[b]) * 2);
+    for (int i = 0; i < batches[b]; ++i) {
+      AppendInjectKeyEvent(&events, VK_BACK, false);
+      AppendInjectKeyEvent(&events, VK_BACK, true);
+    }
+    const UINT want = static_cast<UINT>(events.size());
+    const UINT sent = ::SendInput(want, events.data(), sizeof(INPUT));
+    if (sent != want)
+      break;
+    done += batches[b];
+    if (b + 1 < batches.size())
+      ::Sleep(weasel::bamboo::kInjectBatchGapMs);
+  }
+  return done;
+}
+
+// 按解析好的按键序列逐步 SendInput（每步一个 SendInput，步间按 gap_ms 停）。
+void InjectKeySequence(const std::wstring& spec, unsigned gap_ms) {
+  std::vector<weasel::bamboo::ActionKeyStep> steps;
+  if (!weasel::bamboo::ParseActionKeySequence(spec, &steps))
+    return;
+  const std::vector<std::vector<weasel::bamboo::InjectKeyEvent>> plan =
+      weasel::bamboo::PlanKeySequenceEvents(steps);
+  for (size_t s = 0; s < plan.size(); ++s) {
+    std::vector<INPUT> events;
+    events.reserve(plan[s].size());
+    for (size_t e = 0; e < plan[s].size(); ++e)
+      AppendInjectKeyEvent(&events, plan[s][e].vk, plan[s][e].up);
+    if (events.empty())
+      break;
+    ::SendInput(static_cast<UINT>(events.size()), events.data(), sizeof(INPUT));
+    if (s + 1 < plan.size() && gap_ms > 0)
+      ::Sleep(gap_ms);
+  }
+}
+
+// n16h：AI 回复用 KEYEVENTF_UNICODE 注入（与 BambooVoice\TextInjector.cs 一致）。
+// 每批 ≤ kInjectUnicodeBatch 个 UTF-16 码元、不拆代理对；每个码元发 down + up。
+// 返回完整发出的 UTF-16 码元数（用于写回退账本和诊断日志）。
+size_t InjectUnicodeText(const std::wstring& text) {
+  const std::vector<std::wstring> batches = weasel::bamboo::PlanUnicodeBatches(
+      text, weasel::bamboo::kInjectUnicodeBatch);
+  size_t done = 0;
+  for (size_t b = 0; b < batches.size(); ++b) {
+    const std::wstring& s = batches[b];
+    std::vector<INPUT> events;
+    events.reserve(s.size() * 2);
+    for (size_t i = 0; i < s.size(); ++i) {
+      for (int up = 0; up < 2; ++up) {
+        INPUT in = {};
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = 0;
+        in.ki.wScan = static_cast<WORD>(s[i]);
+        in.ki.dwFlags =
+            KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+        events.push_back(in);
+      }
+    }
+    const UINT want = static_cast<UINT>(events.size());
+    const UINT sent = ::SendInput(want, events.data(), sizeof(INPUT));
+    if (sent != want) {
+      done += weasel::bamboo::InjectedUnicodeUnits(s.size(), sent);
+      if (sent & 1) {
+        // 只成功了一个 down：补一个 up，别把键挂在按下状态；该码元不计入 done。
+        INPUT up = {};
+        up.type = INPUT_KEYBOARD;
+        up.ki.wVk = 0;
+        up.ki.wScan = static_cast<WORD>(s[sent / 2]);
+        up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        ::SendInput(1, &up, sizeof(INPUT));
+      }
+      break;
+    }
+    done += s.size();
+    if (b + 1 < batches.size())
+      ::Sleep(weasel::bamboo::kInjectBatchGapMs);
+  }
+  return done;
+}
+
+// BambooIME（n16j）：剪贴板改由服务端后台线程（注入线程）读取，对照 rime-actions
+// 的 clipboard_request / clipboard_take：不在按键回调里读，也不让 TSF 在宿主进程
+// 的编辑会话里读（n16i 真机 TSF 侧读剪贴板整条路都没跑通）。
+// 返回三种结果：kBusy=OpenClipboard 失败（别的程序占着，可重试）；kEmpty=打开了但
+// 没有 CF_UNICODETEXT；kText=取到文本。
+enum class ClipboardRead { kBusy, kEmpty, kText };
+
+ClipboardRead ReadClipboardUnicode(std::wstring* out) {
+  if (out)
+    out->clear();
+  if (!::OpenClipboard(NULL))
+    return ClipboardRead::kBusy;
+  ClipboardRead result = ClipboardRead::kEmpty;
+  HANDLE data = ::GetClipboardData(CF_UNICODETEXT);
+  if (data) {
+    const wchar_t* p = static_cast<const wchar_t*>(::GlobalLock(data));
+    if (p) {
+      if (out)
+        out->assign(p);
+      ::GlobalUnlock(data);
+      result = ClipboardRead::kText;
+    }
+  }
+  ::CloseClipboard();
+  return result;
+}
+
+// rime-actions 读剪贴板超时 5 秒（CLIP_TIMEOUT_S）。
+const ULONGLONG kAiClipboardReadTimeoutMs = 5000;
+
+}  // namespace
+
+bool RimeWithWeaselHandler::_BambooEnsureInjectThreadLocked() {
+  namespace bb = weasel::bamboo;
+  if (m_bamboo_inject_started)
+    return true;
+  try {
+    m_bamboo_inject_thread =
+        std::thread(&RimeWithWeaselHandler::_BambooInjectWorker, this);
+  } catch (...) {
+    bb::DiagLog(L"inject: worker thread start failed");
+    return false;
+  }
+  m_bamboo_inject_started = true;
+  m_bamboo_inject_stop = false;
+  return true;
+}
+
+void RimeWithWeaselHandler::_ScheduleBambooBackspace(int code_points) {
+  namespace bb = weasel::bamboo;
+  if (code_points <= 0)
+    return;
+  {
+    std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+    if (m_bamboo_revert_busy) {
+      // rime-actions：上一次回退还没完成时，新请求直接丢弃（不重复扣账本）。
+      bb::DiagLog(L"revert: busy, ignore asked=" +
+                  std::to_wstring(code_points));
+      return;
+    }
+    m_bamboo_revert_busy = true;
+  }
+  BambooInjectJob job;
+  job.keys = false;
+  job.count = code_points;
+  job.foreground = ::GetForegroundWindow();
+  {
+    std::lock_guard<std::mutex> lock(m_bamboo_ledger_mutex);
+    job.ledger_before = m_bamboo_ledger.Size();
+  }
+  {
+    std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+    if (!_BambooEnsureInjectThreadLocked()) {
+      m_bamboo_revert_busy = false;
+      bb::DiagLog(L"revert: worker thread start failed");
+      return;
+    }
+    m_bamboo_inject_queue.push_back(job);
+  }
+  m_bamboo_inject_cv.notify_one();
+}
+
+void RimeWithWeaselHandler::_ScheduleBambooKeys(const std::wstring& spec,
+                                                unsigned gap_ms) {
+  namespace bb = weasel::bamboo;
+  std::vector<bb::ActionKeyStep> steps;
+  if (!bb::ParseActionKeySequence(spec, &steps) || steps.empty())
+    return;
+  BambooInjectJob job;
+  job.keys = true;
+  job.spec = spec;
+  job.gap_ms = gap_ms > static_cast<unsigned>(bb::kActionsMaxKeyGapMs)
+                   ? static_cast<unsigned>(bb::kActionsMaxKeyGapMs)
+                   : gap_ms;
+  job.foreground = ::GetForegroundWindow();
+  {
+    std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+    if (!_BambooEnsureInjectThreadLocked()) {
+      bb::DiagLog(L"keys: worker thread start failed");
+      return;
+    }
+    m_bamboo_inject_queue.push_back(job);
+  }
+  m_bamboo_inject_cv.notify_one();
+}
+
+void RimeWithWeaselHandler::_BambooInjectWorker() {
+  namespace bb = weasel::bamboo;
+  for (;;) {
+    BambooInjectJob job;
+    std::shared_ptr<BambooAiJob> ai_job;
+    bool clip = false;
+    {
+      std::unique_lock<std::mutex> lock(m_bamboo_inject_mutex);
+      // n16h：队列空但还有 AI 请求在等结果时，最多 50ms 看一次 done。HTTP 线程
+      // 只持有 job 的 shared_ptr、不持有 handler，不能替我们 notify 这里的条件变量，
+      // 所以用带超时的等待（回复晚到几十毫秒无所谓）。
+      for (;;) {
+        if (m_bamboo_inject_stop)
+          break;
+        if (!m_bamboo_inject_queue.empty())
+          break;
+        // n16j：剪贴板发送不再等 TSF 回传文字，由本线程自己读（见 ReadClipboardUnicode）。
+        if (m_bamboo_ai_phase == bb::kAiPhaseNeedClipboard) {
+          clip = true;
+          break;
+        }
+        if (!m_bamboo_ai_job) {
+          m_bamboo_inject_cv.wait(lock);
+          continue;
+        }
+        bool ai_done = false;
+        {
+          std::lock_guard<std::mutex> job_lock(m_bamboo_ai_job->mutex);
+          ai_done = m_bamboo_ai_job->done;
+        }
+        if (ai_done) {
+          ai_job = m_bamboo_ai_job;
+          break;
+        }
+        m_bamboo_inject_cv.wait_for(lock, std::chrono::milliseconds(50));
+      }
+      if (m_bamboo_inject_stop)
+        break;
+      if (clip) {
+        // 剪贴板读取的收尾在锁外做（_BambooAiClipboardDeliver 可能调 _BambooAiBegin
+        // 重新拿 m_bamboo_inject_mutex）。
+      } else if (ai_job) {
+        // 先把 m_bamboo_ai_job 取到局部（_BambooAiDeliver 收尾时复位成员）。
+      } else {
+        job = m_bamboo_inject_queue.front();
+        m_bamboo_inject_queue.pop_front();
+      }
+    }
+
+    if (clip) {
+      _BambooAiClipboardDeliver();
+      continue;
+    }
+
+    if (ai_job) {
+      _BambooAiDeliver(ai_job);
+      continue;
+    }
+
+    // 等触发键这一轮先处理完：_Respond 要把「已清 composition」回给 TSF，
+    // 之后注入的退格才会落到应用，而不是被仍在 composing 的界面吃掉。
+    ::Sleep(bb::kInjectFireDelayMs);
+
+    if (job.keys) {
+      bb::DiagLog(L"keys: inject gap_ms=" + std::to_wstring(job.gap_ms));
+      InjectKeySequence(job.spec, job.gap_ms);
+      continue;
+    }
+
+    const HWND fg = ::GetForegroundWindow();
+    if (job.foreground && fg != job.foreground) {
+      // 触发之后前台窗口变了：不猜往哪儿删、也不动账本（rime-actions 同样放弃）。
+      bb::DiagLog(L"revert: abort, foreground changed asked=" +
+                  std::to_wstring(job.count));
+      std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+      m_bamboo_revert_busy = false;
+      continue;
+    }
+
+    const int delivered = InjectBackspaces(job.count);
+    const int done = bb::InjectedBackspaces(job.count, delivered);
+    int ledger_before = 0;
+    int ledger_after = 0;
+    {
+      std::lock_guard<std::mutex> lock(m_bamboo_ledger_mutex);
+      ledger_before = m_bamboo_ledger.Size();
+      if (done > 0)
+        m_bamboo_ledger.Consume(done);
+      ledger_after = m_bamboo_ledger.Size();
+    }
+    bb::DiagLog(L"revert: injected done=" + std::to_wstring(done) +
+                L" asked=" + std::to_wstring(job.count) +
+                L" ledger_before=" + std::to_wstring(ledger_before) +
+                L" ledger_after=" + std::to_wstring(ledger_after));
+    if (done == 0)
+      _BambooNotice(bb::kNoticeRevertFailed);
+    {
+      std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+      m_bamboo_revert_busy = false;
+    }
+  }
+}
+
+// BambooIME（n16h）：AI 回复的服务端注入（在注入线程里执行）。
+// 旧做法是 TSF 150ms 定时器轮询结果、再 RequestEditSession 写入；真机上 TSF 的
+// SetTimer 回调不触发（与 n16f 的退格/按键同一现象），结果永远不写入、状态机也
+// 永远停在 Waiting。现在改由这里直接 SendInput(KEYEVENTF_UNICODE) 写入光标处，
+// 成功写入的文本记入回退账本；写完（无论成败）把阶段复位为 Idle。
+void RimeWithWeaselHandler::_BambooAiDeliver(
+    const std::shared_ptr<BambooAiJob>& job) {
+  namespace bb = weasel::bamboo;
+  bool ok = false;
+  bool send_after = false;
+  HWND foreground = NULL;
+  std::wstring content;
+  std::wstring error;
+  {
+    std::lock_guard<std::mutex> lock(job->mutex);
+    ok = job->ok;
+    send_after = job->send_after;
+    foreground = job->foreground;
+    content = job->result;
+    error = job->error;
+  }
+  // 收尾：先在持锁下复位成员，再在锁外弹提示（提示回调是异步 PostMessage）。
+  auto finish = [this, job]() {
+    std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+    if (m_bamboo_ai_job == job)
+      m_bamboo_ai_job.reset();
+    m_bamboo_ai_phase = bb::kAiPhaseIdle;
+  };
+
+  if (!ok) {
+    if (error.empty())
+      error = L"未知错误";
+    bb::DiagLog(L"ai: failed error=" + error);
+    finish();
+    _BambooNoticeText(L"AI 失败：" + error);
+    return;
+  }
+  const std::wstring text = bb::PrepareAiInjectText(content, send_after);
+  if (bb::AiTrim(text).empty()) {
+    finish();
+    _BambooNotice(bb::kNoticeAiInsertFailed);
+    return;
+  }
+  if (foreground && ::GetForegroundWindow() != foreground) {
+    bb::DiagLog(L"ai: abort, foreground changed units=" +
+                std::to_wstring(text.size()));
+    finish();
+    _BambooNotice(bb::kNoticeAiLostFocus);
+    return;
+  }
+  const size_t sent = InjectUnicodeText(text);
+  if (sent > 0) {
+    std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+    // n16j：AI 回复标成「AI 来源」（rime-actions 的 entry.ai）：下一次发送拼句时
+    // 遇到它就停，不会把上一轮回答当成用户输入；回退仍可照常删掉它。
+    m_bamboo_ledger.Record(text.substr(0, sent), true);
+  }
+  bb::DiagLog(L"ai: injected units=" + std::to_wstring(sent) +
+              L" want=" + std::to_wstring(text.size()));
+  finish();
+  if (sent == 0)
+    _BambooNotice(bb::kNoticeAiInsertFailed);
+}
+
+void RimeWithWeaselHandler::_BambooInjectStop() {
+  {
+    std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+    if (!m_bamboo_inject_started)
+      return;
+    m_bamboo_inject_stop = true;
+    m_bamboo_inject_queue.clear();
+    m_bamboo_revert_busy = false;
+  }
+  m_bamboo_inject_cv.notify_all();
+  if (m_bamboo_inject_thread.joinable())
+    m_bamboo_inject_thread.join();
+  std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+  m_bamboo_inject_started = false;
+  m_bamboo_inject_stop = false;
+  m_bamboo_ai_job.reset();
+  m_bamboo_ai_phase = weasel::bamboo::kAiPhaseIdle;
+}
+
+// ---------------------------------------------------------------------------
+// BambooIME（n16b）: AI 助手的 server 侧逻辑
+// ---------------------------------------------------------------------------
+
+namespace bb = weasel::bamboo;
+
+void RimeWithWeaselHandler::_BambooNoticeText(const std::wstring& text) {
+  if (text.empty())
+    return;
+  LOG(INFO) << "bamboo notice text: units=" << text.size();
+  if (_BambooNoticeCallback)
+    _BambooNoticeCallback(text);
+}
+
+bool RimeWithWeaselHandler::_TryBambooAiKey(RimeSessionId session_id,
+                                            const weasel::KeyEvent& keyEvent) {
+  const bb::AiConfig& ai = m_bamboo_config.Get().ai;
+  if (!ai.enabled)
+    return false;
+  const unsigned mask = keyEvent.mask;
+  if (mask & bb::kAiMaskRelease)
+    return false;
+
+  // 组合键（Ctrl+; / Ctrl+Alt+;）。
+  if (ai.combo_enabled &&
+      bb::ComboMatches(bb::ParseKeyCombo(ai.combo), keyEvent.keycode, mask)) {
+    return _BambooAiDispatch(session_id, false);
+  }
+  if (ai.clip_combo_enabled &&
+      bb::ComboMatches(bb::ParseKeyCombo(ai.clip_combo), keyEvent.keycode, mask)) {
+    return _BambooAiDispatch(session_id, true);
+  }
+
+  // 后面的触发码/双击只认干净的、无修饰键的可见 ASCII 字符键。
+  if (mask & (bb::kAiMaskControl | bb::kAiMaskAlt | bb::kAiMaskSuper |
+              bb::kAiMaskMeta | bb::kAiMaskLock))
+    return false;
+  if (keyEvent.keycode < 0x21 || keyEvent.keycode > 0x7e)
+    return false;
+  const wchar_t typed = static_cast<wchar_t>(keyEvent.keycode);
+
+  std::wstring raw;
+  if (RIME_API_AVAILABLE(rime_api, get_input)) {
+    const char* raw_utf8 = rime_api->get_input(session_id);
+    if (raw_utf8 && raw_utf8[0])
+      raw = u8tow(raw_utf8);
+  }
+
+  const bool armed = !m_bamboo_ai_armed.empty();
+  // n16i：双击发送键不再要求先进入某个 AI 模式。fallback_default 开启时按「默认」
+  // 模式发送（与组合键一致）；之前 armed && 让「开了双击发送键但没进模式」的用户
+  // 只看到第一个 / 被交给 Rime、// 直接上屏（用户反馈 m01486）。
+  const bool is_send_tap = ai.double_tap_enabled &&
+                           !ai.send_key.empty() && typed == ai.send_key[0];
+
+  if (!raw.empty()) {
+    // 1) 退出码
+    if (bb::MatchesAiCode(ai.exit_code, raw, typed)) {
+      rime_api->clear_composition(session_id);
+      if (armed) {
+        m_bamboo_ai_armed.clear();
+        _BambooNotice(bb::kNoticeAiModeOff);
+      } else {
+        _BambooNoticeText(L"当前没有开启 AI 模式");
+      }
+      return true;
+    }
+    // 2) 剪贴板码
+    if (ai.clip_enabled && bb::MatchesAiCode(ai.clip_code, raw, typed)) {
+      rime_api->clear_composition(session_id);
+      if (!_BambooAiDispatch(session_id, true))
+        _BambooNoticeText(L"未进入 AI 模式，已忽略");
+      return true;
+    }
+    // 3) 模式触发码
+    for (size_t i = 0; i < ai.modes.size(); ++i) {
+      const bb::AiMode& m = ai.modes[i];
+      if (m.code.empty() || !bb::MatchesAiCode(m.code, raw, typed))
+        continue;
+      rime_api->clear_composition(session_id);
+      m_bamboo_ai_last_tap = 0;
+      if (m_bamboo_ai_armed == m.id) {
+        m_bamboo_ai_armed.clear();
+        _BambooNotice(bb::kNoticeAiModeOff);
+      } else {
+        m_bamboo_ai_armed = m.id;
+        _BambooNoticeText(L"AI：" + m.name + L"（" + m.code + L"）");
+      }
+      return true;
+    }
+    // 4) 发送键（双击）
+    if (is_send_tap) {
+      const ULONGLONG now = ::GetTickCount64();
+      const bool doubled =
+          m_bamboo_ai_last_tap != 0 &&
+          now - m_bamboo_ai_last_tap <= (ULONGLONG)ai.double_tap_ms;
+      if (doubled) {
+        m_bamboo_ai_last_tap = 0;
+        if (!_BambooAiDispatch(session_id, false)) {
+          _BambooNotice(bb::kNoticeAiModeOff);
+          _BambooNoticeText(L"当前没有开启 AI 模式");
+        }
+        return true;
+      }
+      m_bamboo_ai_last_tap = now;
+      return false;  // 和 Android 一致：raw 非空时这一下交给 Rime
+    }
+    m_bamboo_ai_last_tap = 0;
+    return false;
+  }
+
+  // raw 为空：双击发送键时吞掉第一下、第二下发送。
+  if (is_send_tap) {
+    const ULONGLONG now = ::GetTickCount64();
+    const bool doubled =
+        m_bamboo_ai_last_tap != 0 &&
+        now - m_bamboo_ai_last_tap <= (ULONGLONG)ai.double_tap_ms;
+    if (doubled) {
+      m_bamboo_ai_last_tap = 0;
+      if (!_BambooAiDispatch(session_id, false)) {
+        _BambooNotice(bb::kNoticeAiModeOff);
+        _BambooNoticeText(L"当前没有开启 AI 模式");
+      }
+      return true;
+    }
+    m_bamboo_ai_last_tap = now;
+    return true;
+  }
+  m_bamboo_ai_last_tap = 0;
+  return false;
+}
+
+bool RimeWithWeaselHandler::_BambooAiDispatch(RimeSessionId session_id,
+                                              bool from_clipboard) {
+  const bb::AiConfig& ai = m_bamboo_config.Get().ai;
+  const bb::AiMode* m = ai.ResolveMode(m_bamboo_ai_armed);
+  if (!m) {
+    bb::DiagLog(L"ai: dispatch ignored no-mode armed_units=" +
+                std::to_wstring(m_bamboo_ai_armed.size()) +
+                L" fallback_default=" +
+                std::to_wstring(ai.fallback_default ? 1 : 0));
+    return false;
+  }
+  const bb::AiMode mode = *m;
+  if (m_bamboo_ai_phase != bb::kAiPhaseIdle) {
+    _BambooNotice(bb::kNoticeAiBusy);
+    return true;
+  }
+  bb::DiagLog(L"ai: dispatch source=" +
+              (from_clipboard ? std::wstring(L"clipboard")
+                              : std::wstring(L"text")) +
+              L" mode=" + mode.id + L" armed=" +
+              (m_bamboo_ai_armed.empty() ? std::wstring(L"no")
+                                         : std::wstring(L"yes")));
+  _BambooAiSend(session_id, mode, from_clipboard);
+  return true;
+}
+
+// BambooIME（n16j）：读剪贴板并交给 _BambooAiBegin。只在注入线程里调用
+// （_BambooAiSend 设 kAiPhaseNeedClipboard 后 notify，_BambooInjectWorker 转到这里）。
+void RimeWithWeaselHandler::_BambooAiClipboardDeliver() {
+  namespace bb = weasel::bamboo;
+  const bb::AiConfig ai = m_bamboo_config.Get().ai;
+  const bb::AiMode mode = m_bamboo_ai_mode;
+  std::wstring text;
+  const ULONGLONG started = ::GetTickCount64();
+  ClipboardRead read = ClipboardRead::kBusy;
+  for (;;) {
+    read = ReadClipboardUnicode(&text);
+    if (read != ClipboardRead::kBusy)
+      break;
+    if (::GetTickCount64() - started >= kAiClipboardReadTimeoutMs)
+      break;
+    ::Sleep(20);
+  }
+  if (read == ClipboardRead::kBusy) {
+    bb::DiagLog(L"ai: clipboard read timed out elapsed_ms=" +
+                std::to_wstring(::GetTickCount64() - started));
+    m_bamboo_ai_phase = bb::kAiPhaseIdle;
+    _BambooNotice(bb::kNoticeAiClipboardBusy);
+    return;
+  }
+  const std::wstring t = bb::AiTrim(text);
+  // n16i：剪贴板内容原样整段发送（不分句，也不再经过命名管道 / TSF）。
+  bb::DiagLog(L"ai: clipboard source=server raw_units=" +
+              std::to_wstring(text.size()) + L" send_units=" +
+              std::to_wstring(t.size()));
+  if (t.empty()) {
+    m_bamboo_ai_phase = bb::kAiPhaseIdle;
+    _BambooNotice(bb::kNoticeAiNoClipboard);
+    return;
+  }
+  _BambooAiBegin(0, t, mode);
+}
+
+void RimeWithWeaselHandler::_BambooAiSend(RimeSessionId session_id,
+                                          const bb::AiMode& mode,
+                                          bool from_clipboard) {
+  const bb::AiConfig ai = m_bamboo_config.Get().ai;  // 副本
+  m_bamboo_ai_mode = mode;
+  m_bamboo_ai_from_clipboard = from_clipboard;
+  if (from_clipboard) {
+    // n16j：不再下发 bamboo.ai=clip 让 TSF 读剪贴板 —— 由 WeaselServer 自己的
+    // 注入线程读（rime-actions 的 clipboard_request / clipboard_take 同款）。
+    {
+      std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+      if (!_BambooEnsureInjectThreadLocked()) {
+        m_bamboo_ai_phase = bb::kAiPhaseIdle;
+        _BambooNoticeText(L"AI 工作线程启动失败");
+        return;
+      }
+      m_bamboo_ai_phase = bb::kAiPhaseNeedClipboard;
+    }
+    m_bamboo_inject_cv.notify_one();
+    return;
+  }
+
+  bool composing = false;
+  {
+    RIME_STRUCT(RimeStatus, status);
+    if (rime_api->get_status(session_id, &status)) {
+      composing = !!status.is_composing;
+      rime_api->free_status(&status);
+    }
+  }
+  std::wstring preview;
+  if (composing) {
+    RIME_STRUCT(RimeContext, ctx);
+    if (rime_api->get_context(session_id, &ctx)) {
+      if (ctx.commit_text_preview && ctx.commit_text_preview[0])
+        preview = u8tow(ctx.commit_text_preview);
+      else if (ctx.composition.preedit && ctx.composition.preedit[0])
+        preview = u8tow(ctx.composition.preedit);
+      rime_api->free_context(&ctx);
+    }
+  }
+  const std::wstring trimmed_preview = bb::AiTrim(preview);
+  if (ai.source != L"committed" && !trimmed_preview.empty()) {
+    if (ai.discard_composition)
+      rime_api->clear_composition(session_id);
+    else
+      rime_api->commit_composition(session_id);
+    _BambooAiBegin(session_id, trimmed_preview, mode);
+    return;
+  }
+  if (ai.source == L"composition") {
+    _BambooNotice(bb::kNoticeAiNoComposition);
+    return;
+  }
+  if (composing)
+    rime_api->clear_composition(session_id);
+  // n16j：不再让 TSF 去输入框读「光标前/选区」，改为从回退账本往回拼 —— 与
+  // rime-actions 的 ai_current_text 一致：从最近一条上屏往回拼到上一句结束标点
+  // （遇到 AI 自己的回复条目就停），所以一句话分几次上屏也能拼完整，光标在
+  // 哪里、宿主输入框读不读得到文字都不影响。sentence_only 只决定是否再切最后
+  // 一句（关闭 = 发送拼出来的整段）。
+  std::wstring recent;
+  bool have_recent = false;
+  {
+    std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+    have_recent = m_bamboo_ledger.RecentUserText(ai.sentence_marks, &recent);
+  }
+  std::wstring send;
+  if (have_recent) {
+    send = ai.sentence_only
+               ? bb::LastSentenceSegment(recent, ai.sentence_marks)
+               : recent;
+  }
+  send = bb::AiTrim(send);
+  bb::DiagLog(L"ai: read source=ledger raw_units=" +
+              std::to_wstring(recent.size()) + L" send_units=" +
+              std::to_wstring(send.size()));
+  if (send.empty()) {
+    m_bamboo_ai_phase = bb::kAiPhaseIdle;
+    _BambooNotice(bb::kNoticeAiNoText);
+    return;
+  }
+  _BambooAiBegin(session_id, send, mode);
+}
+
+void RimeWithWeaselHandler::_BambooAiBegin(RimeSessionId session_id,
+                                           const std::wstring& text,
+                                           const bb::AiMode& mode) {
+  (void)session_id;
+  const bb::AiConfig ai = m_bamboo_config.Get().ai;
+  const std::wstring send_text = bb::AiTrim(text);
+  if (send_text.empty()) {
+    m_bamboo_ai_phase = bb::kAiPhaseIdle;
+    _BambooNotice(bb::kNoticeAiNoText);
+    return;
+  }
+  const std::wstring url = bb::NormalizeAiUrl(ai.base_url);
+  const std::wstring model =
+      ai.model.empty() ? std::wstring(bb::kAiDefaultModel) : ai.model;
+  const std::string body = bb::BuildChatRequestJson(
+      model, mode.prompt, send_text, ai.temperature, ai.max_tokens);
+  bool key_ok = false;
+  const std::wstring api_key = bb::AiUnprotectSecret(ai.api_key, &key_ok);
+  const int timeout_ms = ai.timeout_ms;
+
+  auto job = std::make_shared<BambooAiJob>();
+  job->foreground = ::GetForegroundWindow();
+  job->send_after = ai.send_after;
+  {
+    std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+    // n16h：结果由注入线程写入，这里确保线程已启动并登记当前 AI 任务。
+    if (!_BambooEnsureInjectThreadLocked()) {
+      m_bamboo_ai_phase = bb::kAiPhaseIdle;
+      _BambooNoticeText(L"AI 工作线程启动失败");
+      return;
+    }
+    m_bamboo_ai_job = job;
+    m_bamboo_ai_phase = bb::kAiPhaseWaiting;
+  }
+  m_bamboo_inject_cv.notify_one();
+  bb::DiagLog(L"ai: request url=" + url + L" timeout_ms=" +
+              std::to_wstring(timeout_ms) + L" text_units=" +
+              std::to_wstring(send_text.size()));
+  _BambooNoticeText(L"AI 请求中…");
+
+  try {
+    std::thread worker([job, url, api_key, key_ok, body, timeout_ms]() {
+    const ULONGLONG started = ::GetTickCount64();
+    bb::AiHttpResult r;
+    if (!key_ok)
+      r.error = L"API Key 无法解密，请在设置中重新填写";
+    else
+      r = bb::AiPostJson(url, api_key, body, timeout_ms);
+
+    std::wstring content;
+    std::wstring error;
+    bool ok = false;
+    if (!r.error.empty()) {
+      error = r.error;
+    } else if (r.status >= 200 && r.status < 300) {
+      ok = bb::ExtractAiContent(r.body, &content, &error);
+      if (ok && content.empty()) {
+        ok = false;
+        error = L"AI 返回内容为空";
+      }
+      if (!ok && error.empty())
+        error = L"AI 返回内容为空";
+    } else {
+      std::wstring e;
+      bb::ExtractAiContent(r.body, &content, &e);
+      wchar_t code[32];
+      wsprintfW(code, L"HTTP %d", r.status);
+      error = code;
+      if (!e.empty())
+        error += L"：" + e;
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(job->mutex);
+      job->done = true;
+      job->ok = ok;
+      job->result = content;
+      job->error = ok ? std::wstring() : error;
+    }
+    bb::DiagLog(L"ai: http done status=" + std::to_wstring(r.status) +
+                L" elapsed_ms=" +
+                std::to_wstring(::GetTickCount64() - started) +
+                L" body_bytes=" + std::to_wstring(r.body.size()) +
+                L" ok=" + std::to_wstring(ok ? 1 : 0) +
+                L" error_units=" + std::to_wstring(error.size()));
+    });
+    worker.detach();
+  } catch (...) {
+    {
+      std::lock_guard<std::mutex> lock(m_bamboo_inject_mutex);
+      if (m_bamboo_ai_job == job)
+        m_bamboo_ai_job.reset();
+      m_bamboo_ai_phase = bb::kAiPhaseIdle;
+    }
+    _BambooNoticeText(L"AI 请求线程启动失败");
+  }
+}
+
+void RimeWithWeaselHandler::BambooAiText(LPWSTR buffer,
+                                         WeaselSessionId ipc_id) {
+  // n16j：TSF 不再参与取文字：句子在服务端从回退账本拼（_BambooAiSend），剪贴板
+  // 由服务端注入线程读（_BambooAiClipboardDeliver），服务端也不再下发
+  // bamboo.ai=clip / bamboo.ai=read。这里保留 IPC 入口只为兼容（旧 TSF 回传也忽略）。
+  (void)buffer;
+  (void)ipc_id;
+}
+
+DWORD RimeWithWeaselHandler::BambooAiPoll(WeaselSessionId ipc_id,
+                                          std::wstring* text) {
+  (void)ipc_id;
+  (void)text;
+  // BambooIME（n16h）：AI 回复改由 WeaselServer 注入线程直接写入（TSF 的 SetTimer
+  // 轮询在真机上不触发）。保留 RPC 只为兼容旧 TSF：永远返回 Idle，不改状态机。
+  return bb::kAiPollIdle;
+}
+
+// ---------------------------------------------------------------------------
+// BambooIME（n16c）: 快捷动作的 server 侧逻辑
+// ---------------------------------------------------------------------------
+
+bool RimeWithWeaselHandler::_TryBambooActionsKey(
+    RimeSessionId session_id, const weasel::KeyEvent& keyEvent) {
+  // 只响应干净的按键（和回退触发码同一套约束）。
+  if (keyEvent.mask & (ibus::Modifier::RELEASE_MASK |
+                       ibus::Modifier::CONTROL_MASK |
+                       ibus::Modifier::ALT_MASK |
+                       ibus::Modifier::SUPER_MASK |
+                       ibus::Modifier::META_MASK |
+                       ibus::Modifier::LOCK_MASK))
+    return false;
+  if (keyEvent.keycode < 0x21 || keyEvent.keycode > 0x7e)
+    return false;
+  const weasel::bamboo::ExtConfig& cfg = m_bamboo_config.Get();
+  const weasel::bamboo::ActionsConfig& ac = cfg.actions;
+  if (!ac.enabled)
+    return false;
+  if (ac.entries.empty()) {
+    // n16g：配置已启用却没有任何有效条目（重复/无效/与回退冲突）时留一条诊断，
+    // 同一个「空配置」状态只记一次，避免每次按键刷屏。
+    if (!m_bamboo_actions_empty_warned) {
+      m_bamboo_actions_empty_warned = true;
+      weasel::bamboo::DiagLog(
+          L"actions: enabled but entries=0 defaults=" +
+          std::to_wstring(ac.defaults ? 1 : 0) + L" shortcuts_units=" +
+          std::to_wstring(ac.shortcuts.size()));
+    }
+    return false;
+  }
+  m_bamboo_actions_empty_warned = false;
+  if (!RIME_API_AVAILABLE(rime_api, get_input))
+    return false;
+  const char* raw_utf8 = rime_api->get_input(session_id);
+  if (!raw_utf8 || !raw_utf8[0])
+    return false;
+  const std::wstring raw = u8tow(raw_utf8);
+  if (raw.empty())
+    return false;
+  const int idx = weasel::bamboo::MatchActionTrigger(
+      ac.entries, raw, static_cast<wchar_t>(keyEvent.keycode));
+  if (idx < 0)
+    return false;
+
+  // 命中触发码：清掉 Rime 的原始输入（不做上屏），再执行动作。
+  rime_api->clear_composition(session_id);
+  const weasel::bamboo::ActionEntry entry = ac.entries[idx];
+  LOG(INFO) << "bamboo action trigger matched, kind=" << entry.kind
+            << ", raw units=" << raw.size();
+  weasel::bamboo::DiagLog(L"actions: trigger matched kind=" +
+                          std::to_wstring(entry.kind) + L" raw_units=" +
+                          std::to_wstring(raw.size()) + L" entries=" +
+                          std::to_wstring(ac.entries.size()));
+  _RunBambooAction(cfg, entry);
+  return true;
+}
+
+void RimeWithWeaselHandler::_RunBambooAction(
+    const weasel::bamboo::ExtConfig& cfg,
+    const weasel::bamboo::ActionEntry& entry) {
+  namespace bb = weasel::bamboo;
+  const bb::ActionsConfig& ac = cfg.actions;
+  switch (entry.kind) {
+    case bb::kActionKeys: {
+      if (entry.spec.empty())
+        break;
+      // n16f：改由服务端后台线程 SendInput（TSF 侧的 bamboo.keys 真机未执行）。
+      _ScheduleBambooKeys(entry.spec, static_cast<unsigned>(ac.key_gap_ms));
+      break;
+    }
+    case bb::kActionSymbol:
+    case bb::kActionSymbolInclude: {
+      std::wstring tail;
+      int code_points = 0;
+      {
+        std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+        if (!m_bamboo_ledger.PeekHistory(ac.max_code_points, &tail,
+                                         &code_points) ||
+            tail.empty())
+          break;
+      }
+      const int need = bb::SymbolDeleteCount(
+          tail, ac.symbols, entry.kind == bb::kActionSymbolInclude);
+      if (need <= 0)
+        break;
+      // n16f：只删 need 个码点，交服务端后台 SendInput 退格。
+      _ScheduleBambooBackspace(need);
+      break;
+    }
+    case bb::kActionDelete: {
+      int code_points = 0;
+      int ledger_size = 0;
+      {
+        std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+        std::wstring expected;
+        if (m_bamboo_ledger.PeekTail(cfg.revert_max_code_points, &expected,
+                                     &code_points) &&
+            expected.empty())
+          code_points = 0;
+        ledger_size = m_bamboo_ledger.Size();
+      }
+      if (code_points > 0) {
+        bb::DiagLog(L"delete: schedule code_points=" +
+                    std::to_wstring(code_points) + L" ledger=" +
+                    std::to_wstring(ledger_size));
+        _ScheduleBambooBackspace(code_points);
+      } else {
+        _BambooNotice(bb::kNoticeNothingToRevert);
+      }
+      break;
+    }
+    case bb::kActionSearch: {
+      std::wstring text;
+      bool have_text = false;
+      {
+        std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+        have_text = m_bamboo_ledger.LastText(&text);
+      }
+      if (have_text && !text.empty()) {
+        const std::wstring url = bb::BuildSearchUrl(ac.search_url, text);
+        if (!url.empty()) {
+          LOG(INFO) << "bamboo action search, url units=" << url.size();
+          ::ShellExecuteW(NULL, L"open", url.c_str(), NULL, NULL,
+                          SW_SHOWNORMAL);
+        }
+      }
+      break;
+    }
+    case bb::kActionAi: {
+      const bb::AiConfig& ai = cfg.ai;
+      if (!ai.enabled) {
+        _BambooNoticeText(L"AI 助手未启用，请在设置中心开启");
+        break;
+      }
+      const bb::AiMode* mode = NULL;
+      if (entry.ai_target.empty()) {
+        mode = ai.DefaultMode();
+      } else {
+        const std::wstring target = bb::ActionLower(entry.ai_target);
+        mode = ai.FindMode(target);
+        if (!mode) {
+          for (size_t i = 0; i < ai.modes.size(); ++i)
+            if (bb::ActionLower(ai.modes[i].name) == target) {
+              mode = &ai.modes[i];
+              break;
+            }
+        }
+      }
+      if (!mode) {
+        _BambooNoticeText(L"没有名为「" + entry.ai_target + L"」的 AI 模式");
+        break;
+      }
+      if (m_bamboo_ai_armed == mode->id) {
+        m_bamboo_ai_armed.clear();
+        _BambooNotice(bb::kNoticeAiModeOff);
+      } else {
+        m_bamboo_ai_armed = mode->id;
+        _BambooNoticeText(L"AI：" + mode->name + L"（" + mode->code + L"）");
+      }
+      break;
+    }
+    default:
+      break;
+  }
 }

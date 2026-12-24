@@ -1,4 +1,4 @@
-#include "stdafx.h"
+﻿#include "stdafx.h"
 #include <StringAlgorithm.hpp>
 #include <WeaselIPC.h>
 #include "Deserializer.h"
@@ -54,6 +54,12 @@ void ResponseParser::Feed(const std::wstring& line) {
 
   // first part of the key serve as action type
   std::wstring const& action = key[0];
+
+  // BambooIME（n16a）: 扩展指令不经过 deserializer 表，原样收集给 TSF。
+  if (action == L"bamboo" && key.size() >= 2) {
+    bamboo.push_back(std::make_pair(key[1], value));
+    return;
+  }
 
   // get required action deserializer instance
   std::map<std::wstring, Deserializer::Ptr>::iterator i =

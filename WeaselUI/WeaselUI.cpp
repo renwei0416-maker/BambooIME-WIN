@@ -32,6 +32,11 @@ class UIImpl {
   }
   void ShowWithTimeout(size_t millisec) { panel.ShowWithTimeout(millisec); }
   bool IsCountingDown() const { return panel.IsCountingDown(); }
+  bool RenderPreviewToPixels(std::vector<uint8_t>& pixels,
+                             int& width,
+                             int& height) {
+    return panel.RenderToPixels(pixels, width, height);
+  }
 };
 // ----------------------------------------------------------------------------
 BOOL UI::IsCountingDown() const {
@@ -76,6 +81,11 @@ void UI::Refresh() {
 void UI::RepositionPreview() {
   if (pimpl_)
     pimpl_->RepositionPreview();
+}
+bool UI::RenderPreviewToPixels(std::vector<uint8_t>& pixels,
+                               int& width,
+                               int& height) {
+  return pimpl_ && pimpl_->RenderPreviewToPixels(pixels, width, height);
 }
 void UI::ShowWithTimeout(size_t millisec) {
   if (pimpl_) {

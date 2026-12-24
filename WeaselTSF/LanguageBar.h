@@ -34,6 +34,8 @@ class CLangBarItemButton : public ITfLangBarItemButton, public ITfSource {
 
   void UpdateWeaselStatus(weasel::Status stat);
   void SetLangbarStatus(DWORD dwStatus, BOOL fSet);
+  // Shared by left click and the "switch input mode" menu command.
+  void ToggleInputMode();
 
  private:
   GUID _guid;

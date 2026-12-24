@@ -9,8 +9,8 @@ if exist env.bat call env.bat
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
 
 if not defined VERSION_MAJOR set VERSION_MAJOR=0
-if not defined VERSION_MINOR set VERSION_MINOR=18
-if not defined VERSION_PATCH set VERSION_PATCH=0
+if not defined VERSION_MINOR set VERSION_MINOR=0
+if not defined VERSION_PATCH set VERSION_PATCH=1
 
 if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
 if not defined WEASEL_BUILD set WEASEL_BUILD=0
@@ -212,6 +212,9 @@ if errorlevel 1 goto error
 msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="Win32" /fl1 %build_sdk_option%
 if errorlevel 1 goto error
 
+call :build_settings
+if errorlevel 1 goto error
+
 if %build_arm64% == 1 (
   pushd arm64x_wrapper
   call build.bat
@@ -223,11 +226,7 @@ if %build_arm64% == 1 (
 )
 
 if %build_installer% == 1 (
-  "%ProgramFiles(x86)%"\NSIS\Bin\makensis.exe ^
-  /DWEASEL_VERSION=%WEASEL_VERSION% ^
-  /DWEASEL_BUILD=%WEASEL_BUILD% ^
-  /DPRODUCT_VERSION=%PRODUCT_VERSION% ^
-  output\install.nsi
+  call :build_installer
   if errorlevel 1 goto error
 )
 
@@ -288,7 +287,8 @@ rem ---------------------------------------------------------------------------
 :build_data
   copy %WEASEL_ROOT%\LICENSE.txt output\
   copy %WEASEL_ROOT%\README.md output\README.txt
-  copy %WEASEL_ROOT%\plum\rime-install.bat output\
+  copy %WEASEL_ROOT%\bamboo\packaging\rime-install.bat output\
+  copy %WEASEL_ROOT%\bamboo\packaging\rime-install-config.bat output\
   set plum_dir=plum
   set rime_dir=output/data
   set WSLENV=plum_dir:rime_dir
@@ -367,6 +367,81 @@ rem %3 : target_path of rime.dll, base %WEASEL_ROOT% or abs path
   if errorlevel 1 goto error
 
   exit /b
+rem ---------------------------------------------------------------------------
+
+rem Build the BambooIME settings center and stage the built-in seed data next
+rem to the binaries so the output directory is directly runnable.
+:build_settings
+  echo Building BambooIME settings center...
+  call BambooPreview\build-preview.bat
+  if errorlevel 1 exit /b 1
+  set "BAMBOO_CSC="
+  if defined VSINSTALLDIR if exist "%VSINSTALLDIR%\MSBuild\Current\Bin\Roslyn\csc.exe" set "BAMBOO_CSC=%VSINSTALLDIR%\MSBuild\Current\Bin\Roslyn\csc.exe"
+  if not defined BAMBOO_CSC if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe" set "BAMBOO_CSC=%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
+  if not defined BAMBOO_CSC (
+    echo Error: Roslyn csc.exe was not found; install the MSBuild component.
+    exit /b 1
+  )
+  "%BAMBOO_CSC%" /nologo /target:winexe /optimize+ ^
+    /out:output\BambooSettings.exe /win32icon:bamboo\app.ico ^
+    /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll ^
+    /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll ^
+    /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Security.dll ^
+    BambooSettings\*.cs
+  if errorlevel 1 exit /b 1
+  echo Building BambooIME voice input host...
+  "%BAMBOO_CSC%" /nologo /target:winexe /optimize+ ^
+    /out:output\BambooVoice.exe /win32icon:bamboo\app.ico ^
+    /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll ^
+    /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll ^
+    BambooVoice\*.cs BambooSettings\VoiceConfig.cs BambooSettings\JsonUtil.cs
+  if errorlevel 1 exit /b 1
+  rem sherpa-onnx 2.0.4 runtime (Apache-2.0) + onnxruntime CPU provider, vendored under bamboo\voice\runtime.
+  copy /Y bamboo\voice\runtime\sherpa-onnx-c-api.dll output\sherpa-onnx-c-api.dll >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\voice\runtime\onnxruntime.dll output\onnxruntime.dll >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\voice\runtime\onnxruntime_providers_shared.dll output\onnxruntime_providers_shared.dll >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\README-win.txt output\README.txt >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\THIRD-PARTY-NOTICES.txt output\THIRD-PARTY-NOTICES.txt >nul
+  if errorlevel 1 exit /b 1
+  if not exist output\seed\profiles mkdir output\seed\profiles
+  xcopy /E /I /Y /Q bamboo\seed\profiles output\seed\profiles >nul
+  if errorlevel 1 exit /b 1
+  rem 主题源已改为根目录平铺。重建暂存目录，只带基础主题源，不带本地编译产物。
+  if exist output\seed\themes rmdir /S /Q output\seed\themes
+  if exist output\seed\themes exit /b 1
+  mkdir output\seed\themes
+  if errorlevel 1 exit /b 1
+  xcopy /Y /Q bamboo\themes\*.yaml output\seed\themes\ >nul
+  if errorlevel 1 exit /b 1
+  exit /b 0
+
+rem ---------------------------------------------------------------------------
+
+:build_installer
+  copy /Y "%WEASEL_ROOT%\bamboo\packaging\rime-install.bat" "%WEASEL_ROOT%\output\rime-install.bat" >nul
+  if errorlevel 1 exit /b 1
+  copy /Y "%WEASEL_ROOT%\bamboo\packaging\rime-install-config.bat" "%WEASEL_ROOT%\output\rime-install-config.bat" >nul
+  if errorlevel 1 exit /b 1
+  set "BAMBOO_MAKENSIS="
+  if exist "%WEASEL_ROOT%\..\..\deps\nsis\nsis-3.11\makensis.exe" set "BAMBOO_MAKENSIS=%WEASEL_ROOT%\..\..\deps\nsis\nsis-3.11\makensis.exe"
+  if not defined BAMBOO_MAKENSIS if exist "%ProgramFiles(x86)%\NSIS\Bin\makensis.exe" set "BAMBOO_MAKENSIS=%ProgramFiles(x86)%\NSIS\Bin\makensis.exe"
+  if not defined BAMBOO_MAKENSIS if exist "%ProgramFiles%\NSIS\Bin\makensis.exe" set "BAMBOO_MAKENSIS=%ProgramFiles%\NSIS\Bin\makensis.exe"
+  if not defined BAMBOO_MAKENSIS (
+    echo Error: makensis.exe was not found in deps\nsis\nsis-3.11 or Program Files.
+    exit /b 1
+  )
+  "%BAMBOO_MAKENSIS%" ^
+  /DWEASEL_VERSION=%WEASEL_VERSION% ^
+  /DWEASEL_BUILD=%WEASEL_BUILD% ^
+  /DPRODUCT_VERSION=%PRODUCT_VERSION% ^
+  output\install.nsi
+  if errorlevel 1 exit /b 1
+  exit /b 0
+
 rem ---------------------------------------------------------------------------
 
 :error

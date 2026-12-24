@@ -1,11 +1,14 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselClientImpl.h"
+#include "BambooMessages.h"
 #include <StringAlgorithm.hpp>
 
 using namespace weasel;
 
 ClientImpl::ClientImpl()
-    : session_id(0), channel(GetPipeName()), is_ime(false) {
+    : session_id(0),
+      channel(GetPipeName(), NULL, WEASEL_IPC_CHANNEL_BUFFER_SIZE),
+      is_ime(false) {
   _InitializeClientInfo();
 }
 
@@ -182,6 +185,54 @@ bool ClientImpl::GetResponseData(ResponseHandler const& handler) {
   return channel.HandleResponseData(handler);
 }
 
+bool ClientImpl::BambooRevertResult(int deleted) {
+  if (!_Active())
+    return false;
+  LRESULT ret = _SendMessage(WEASEL_IPC_BAMBOO_REVERT_RESULT,
+                             static_cast<DWORD>(deleted), session_id);
+  return ret != 0;
+}
+
+bool ClientImpl::BambooNotice(DWORD notice) {
+  if (!_Active())
+    return false;
+  LRESULT ret = _SendMessage(WEASEL_IPC_BAMBOO_NOTICE, notice, session_id);
+  return ret != 0;
+}
+
+bool ClientImpl::BambooAiText(const std::wstring& text) {
+  if (!_Active())
+    return false;
+  try {
+    channel << text;
+  } catch (DWORD) {
+    return false;
+  }
+  LRESULT ret = _SendMessage(WEASEL_IPC_BAMBOO_AI_TEXT, 0, session_id);
+  return ret != 0;
+}
+
+DWORD ClientImpl::BambooAiPoll(std::wstring* result) {
+  if (result)
+    result->clear();
+  if (!_Active())
+    return 0;
+  LRESULT code = _SendMessage(WEASEL_IPC_BAMBOO_AI_POLL, 0, session_id);
+  if (code == weasel::bamboo::kAiPollResult) {
+    std::wstring text;
+    std::function<bool(LPWSTR, UINT)> handler =
+        [&text](LPWSTR buffer, UINT) -> bool {
+      if (buffer)
+        text.assign(buffer);
+      return true;
+    };
+    channel.HandleResponseData(handler);
+    if (result)
+      *result = text;
+  }
+  return static_cast<DWORD>(code);
+}
+
 bool ClientImpl::_WriteClientInfo() {
   channel << L"action=session\n";
   channel << L"session.client_app=" << app_name.c_str() << L"\n";
@@ -282,4 +333,20 @@ bool Client::Echo() {
 
 bool Client::GetResponseData(ResponseHandler handler) {
   return m_pImpl->GetResponseData(handler);
+}
+
+bool Client::BambooRevertResult(int deleted) {
+  return m_pImpl->BambooRevertResult(deleted);
+}
+
+bool Client::BambooNotice(DWORD notice) {
+  return m_pImpl->BambooNotice(notice);
+}
+
+bool Client::BambooAiText(const std::wstring& text) {
+  return m_pImpl->BambooAiText(text);
+}
+
+DWORD Client::BambooAiPoll(std::wstring* result) {
+  return m_pImpl->BambooAiPoll(result);
 }

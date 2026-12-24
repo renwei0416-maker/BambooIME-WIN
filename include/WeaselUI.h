@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 #include <windows.h>
 #include <wrl.h>
 
@@ -49,6 +50,12 @@ class UI {
   UIStyle& style() { return style_; }
   UIStyle& ostyle() { return ostyle_; }
   bool GetIsReposition();
+  // Render the current candidate panel once and return premultiplied BGRA
+  // pixels. This uses the same layout and Direct2D painting path as the live
+  // candidate window; it does not display or activate the window.
+  bool RenderPreviewToPixels(std::vector<uint8_t>& pixels,
+                             int& width,
+                             int& height);
   UICallbackFunc& uiCallback() { return _uiCallback; }
   // compatibility shim for existing call sites
   void SetUICallBack(const UICallbackFunc& func) { _uiCallback = func; }

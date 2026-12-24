@@ -27,7 +27,7 @@ static int ShowHelp() {
         L"/dict restore <file> - Restore a user dictionary snapshot\n"
         L"/dict export <dict> <file> - Export a user dictionary\n"
         L"/dict import <dict> <file> - Import a user dictionary");
-    MessageBox(NULL, help.c_str(), L"Weasel Deployer",
+    MessageBox(NULL, help.c_str(), L"BambooIME 输入法部署",
                MB_ICONINFORMATION | MB_OK);
   } else {
     MessageBox(NULL,
@@ -41,8 +41,9 @@ static int ShowHelp() {
                L"/dict export <dict> <file>\t- Export a user dictionary\n"
                L"/dict import <dict> <file>\t- Import a user dictionary\n"
                L"/sync\t\t- Sync user data\n"
-               L"/install\t\t- Install Weasel (Initial deployment)",
-               L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
+               L"/install\t\t- Install BambooIME (initial deployment)\n"
+               L"/bamboo-apply <file> [config]\t- Apply settings center theme",
+               L"BambooIME 输入法部署", MB_ICONINFORMATION | MB_OK);
   }
   return 0;
 }
@@ -97,7 +98,7 @@ int wmain(int argc, wchar_t* argv[]) {
   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
 
   int ret = 0;
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerExclusiveMutex");
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -135,6 +136,12 @@ static int Run(int argc, wchar_t* argv[]) {
 
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
+  }
+
+  if (IsOption(args.front(), L"/bamboo-apply") &&
+      (args.size() == 2 || args.size() == 3)) {
+    return configurator.ApplyCustomPatch(
+        args[1], args.size() == 3 ? args[2] : std::wstring(L"weasel"));
   }
 
   if (IsOption(args.front(), L"/dict")) {

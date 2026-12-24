@@ -1,4 +1,4 @@
-#include "stdafx.h"
+﻿#include "stdafx.h"
 #include "WeaselTSF.h"
 #include "CandidateList.h"
 #include "ResponseParser.h"
@@ -64,6 +64,18 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
   // candidates. This avoids one frame at the previous caret position.
   if (!(_status.composing && _IsComposing())) {
     _UpdateUI(*context, _status);
+  }
+
+  // BambooIME（n16a）：服务端下发的回退指令。上面 _EndComposition() 的清空
+  // 会话先入队，本指令对应的删除会话排在它后面执行（见 BambooEditSession.cpp）。
+  for (size_t i = 0; ok && i < parser.bamboo.size(); ++i) {
+    if (parser.bamboo[i].first == L"revert") {
+      _ScheduleBambooRevert(_pEditSessionContext, parser.bamboo[i].second);
+    } else if (parser.bamboo[i].first == L"ai") {
+      _ScheduleBambooAi(_pEditSessionContext, parser.bamboo[i].second);
+    } else if (parser.bamboo[i].first == L"keys") {
+      _ScheduleBambooKeys(_pEditSessionContext, parser.bamboo[i].second);
+    }
   }
 
   return TRUE;

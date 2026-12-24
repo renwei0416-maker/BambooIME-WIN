@@ -1,9 +1,10 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselServerImpl.h"
 #include <mutex>
 #include <Windows.h>
 #include <resource.h>
 #include <WeaselUtility.h>
+#include <BambooMessages.h>
 
 namespace weasel {
 class PipeServer : public PipeChannel<DWORD, PipeMessage> {
@@ -12,7 +13,7 @@ class PipeServer : public PipeChannel<DWORD, PipeMessage> {
   using Respond = std::function<void(Msg)>;
   using ServerHandler = std::function<void(PipeMessage, Respond)>;
 
-  PipeServer(std::wstring&& pn_cmd, SECURITY_ATTRIBUTES* s);
+  PipeServer(std::wstring&& pn_cmd, SECURITY_ATTRIBUTES* s, size_t bs);
 
  public:
   void Listen(ServerHandler const& handler);
@@ -31,7 +32,8 @@ extern CAppModule _Module;
 ServerImpl::ServerImpl()
     : m_pRequestHandler(NULL),
       m_darkMode(IsUserDarkMode()),
-      channel(std::make_unique<PipeServer>(GetPipeName(), sa.get_attr())) {
+      channel(std::make_unique<PipeServer>(GetPipeName(), sa.get_attr(),
+                                           WEASEL_IPC_CHANNEL_BUFFER_SIZE)) {
   m_hUser32Module = GetModuleHandle(_T("user32.dll"));
 }
 
@@ -131,6 +133,35 @@ LRESULT ServerImpl::OnCommand(UINT uMsg,
   return 0;
 }
 
+// Owner-draw plumbing for the tray context menu (and any other popup whose
+// rows come from BambooMenu.h). Items not created by MenuModel report
+// bHandled = FALSE so the default system drawing still applies to them.
+LRESULT ServerImpl::OnMeasureItem(UINT uMsg,
+                                  WPARAM wParam,
+                                  LPARAM lParam,
+                                  BOOL& bHandled) {
+  MEASUREITEMSTRUCT* mis = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+  if (bamboo_menu::MeasureMenuItem(mis)) {
+    bHandled = TRUE;
+    return TRUE;
+  }
+  bHandled = FALSE;
+  return 0;
+}
+
+LRESULT ServerImpl::OnDrawItem(UINT uMsg,
+                               WPARAM wParam,
+                               LPARAM lParam,
+                               BOOL& bHandled) {
+  DRAWITEMSTRUCT* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+  if (bamboo_menu::DrawMenuItem(dis)) {
+    bHandled = TRUE;
+    return TRUE;
+  }
+  bHandled = FALSE;
+  return 0;
+}
+
 LRESULT ServerImpl::OnServiceNotifyMessage(UINT uMsg,
                                            WPARAM wParam,
                                            LPARAM lParam,
@@ -153,14 +184,14 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
 }
 
 HWND ServerImpl::Start() {
-  std::wstring instanceName = L"(WEASEL)Furandōru-Sukāretto-";
+  std::wstring instanceName = L"BambooIME-Instance-";
   instanceName += getUsername();
   HANDLE hMutexOneInstance = ::CreateMutex(NULL, FALSE, instanceName.c_str());
   bool areYouOK = (::GetLastError() == ERROR_ALREADY_EXISTS ||
                    ::GetLastError() == ERROR_ACCESS_DENIED);
 
   if (areYouOK) {
-    LOG(ERROR) << "another WeaselServer instance is already running";
+    LOG(ERROR) << "another BambooIME server instance is already running";
     return 0;  // assure single instance
   }
 
@@ -374,6 +405,57 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
   return 0;
 }
 
+DWORD ServerImpl::OnBambooRevertResult(WEASEL_IPC_COMMAND uMsg,
+                                       DWORD wParam,
+                                       DWORD lParam) {
+  if (m_pRequestHandler)
+    m_pRequestHandler->BambooRevertResult(static_cast<int>(wParam), lParam);
+  return 0;
+}
+
+DWORD ServerImpl::OnBambooNotice(WEASEL_IPC_COMMAND uMsg,
+                                 DWORD wParam,
+                                 DWORD lParam) {
+  // 提示文案由服务端按 id 查表，避免管道正文为空时还要另传字符串。
+  const wchar_t* text = bamboo::NoticeText(static_cast<unsigned>(wParam));
+  if (text && text[0] && m_bambooNoticeCallback)
+    m_bambooNoticeCallback(std::wstring(text));
+  return 0;
+}
+
+DWORD ServerImpl::OnBambooRecord(WEASEL_IPC_COMMAND uMsg,
+                                 DWORD wParam,
+                                 DWORD lParam) {
+  if (m_pRequestHandler)
+    m_pRequestHandler->BambooRecord(
+        reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()));
+  return 0;
+}
+
+DWORD ServerImpl::OnBambooAiText(WEASEL_IPC_COMMAND uMsg,
+                                 DWORD wParam,
+                                 DWORD lParam) {
+  // n16b AI 助手：正文是 TSF 读到的「光标前文本」，wParam 留给将来扩展。
+  if (m_pRequestHandler)
+    m_pRequestHandler->BambooAiText(
+        reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()), lParam);
+  return 0;
+}
+
+DWORD ServerImpl::OnBambooAiPoll(WEASEL_IPC_COMMAND uMsg,
+                                 DWORD wParam,
+                                 DWORD lParam) {
+  // n16b AI 助手：响应码 + 可选结果正文（只有 kAiPollResult 才有正文）。
+  DWORD code = bamboo::kAiPollIdle;
+  if (m_pRequestHandler) {
+    std::wstring text;
+    code = m_pRequestHandler->BambooAiPoll(lParam, &text);
+    if (code == bamboo::kAiPollResult && !text.empty())
+      *channel << text;
+  }
+  return code;
+}
+
 #define MAP_PIPE_MSG_HANDLE(__msg, __wParam, __lParam) \
   {                                                    \
     auto lParam = __lParam;                            \
@@ -413,13 +495,20 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
                   OnHighlightCandidateOnCurrentPage);
   PIPE_MSG_HANDLE(WEASEL_IPC_CHANGE_PAGE, OnChangePage);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
+  PIPE_MSG_HANDLE(WEASEL_IPC_BAMBOO_REVERT_RESULT, OnBambooRevertResult);
+  PIPE_MSG_HANDLE(WEASEL_IPC_BAMBOO_NOTICE, OnBambooNotice);
+  PIPE_MSG_HANDLE(WEASEL_IPC_BAMBOO_RECORD, OnBambooRecord);
+  PIPE_MSG_HANDLE(WEASEL_IPC_BAMBOO_AI_TEXT, OnBambooAiText);
+  PIPE_MSG_HANDLE(WEASEL_IPC_BAMBOO_AI_POLL, OnBambooAiPoll);
   END_MAP_PIPE_MSG_HANDLE(result);
 
   resp(result);
 }
 
-PipeServer::PipeServer(std::wstring&& pn_cmd, SECURITY_ATTRIBUTES* s)
-    : PipeChannel(std::move(pn_cmd), s) {}
+PipeServer::PipeServer(std::wstring&& pn_cmd,
+                       SECURITY_ATTRIBUTES* s,
+                       size_t bs)
+    : PipeChannel(std::move(pn_cmd), s, bs) {}
 
 void PipeServer::Listen(ServerHandler const& handler) {
   for (;;) {
@@ -484,6 +573,10 @@ void Server::AddMenuHandler(UINT uID, CommandHandler handler) {
 
 void Server::SetTrayRefreshCallback(std::function<void()> callback) {
   m_pImpl->SetTrayRefreshCallback(callback);
+}
+
+void Server::SetBambooNoticeCallback(std::function<void(const std::wstring&)> callback) {
+  m_pImpl->SetBambooNoticeCallback(callback);
 }
 
 HWND Server::GetHWnd() {

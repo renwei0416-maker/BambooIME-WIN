@@ -6,6 +6,7 @@
 #include "LanguageBar.h"
 #include "CandidateList.h"
 #include <WeaselUtility.h>
+#include "BambooMenu.h"
 
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
@@ -37,9 +38,9 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
 static LPCWSTR GetWeaselRegName() {
   LPCWSTR WEASEL_REG_NAME_;
   if (is_wow64())
-    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\Rime\\Weasel";
+    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\BambooIME";
   else
-    WEASEL_REG_NAME_ = L"Software\\Rime\\Weasel";
+    WEASEL_REG_NAME_ = L"Software\\BambooIME";
 
   return WEASEL_REG_NAME_;
 }
@@ -47,6 +48,63 @@ static LPCWSTR GetWeaselRegName() {
 static bool open(const std::wstring& path) {
   return (uintptr_t)ShellExecuteW(NULL, L"open", path.c_str(), NULL, NULL,
                                   SW_SHOWNORMAL) > 32;
+}
+
+static int GetLangBarMenuLang(LANGID langid) {
+  if (langid == TEXTSERVICE_LANGID_HANS) return bamboo_menu::LangHans;
+  if (langid == TEXTSERVICE_LANGID_HANT) return bamboo_menu::LangHant;
+  return bamboo_menu::LangEn;
+}
+
+static bamboo_menu::MenuState MakeLangBarMenuState(
+    const weasel::Status& status, bool ascii_mode, int lang) {
+  bamboo_menu::MenuState state;
+  state.lang = lang;
+  state.ascii_mode = ascii_mode;
+  state.disabled = status.disabled;
+  state.schema_name = status.schema_name;
+  state.schema_id = status.schema_id;
+  return state;
+}
+
+// Text-only popup built from the shared command table. Used for the ITfMenu
+// interface (no icons or owner-draw data) and as a fallback if the
+// owner-drawn popup cannot be created.
+static HMENU CreatePlainMenu(const bamboo_menu::MenuState& state) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return NULL;
+  const std::vector<bamboo_menu::Row> rows = bamboo_menu::BuildRows(state);
+  for (const bamboo_menu::Row& row : rows) {
+    if (row.kind == bamboo_menu::RowKind::Separator) {
+      AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+      continue;
+    }
+    const bool selectable =
+        row.kind == bamboo_menu::RowKind::Command && row.enabled;
+    const UINT flags =
+        selectable ? MF_STRING : (MF_STRING | MF_DISABLED | MF_GRAYED);
+    AppendMenuW(menu, flags, selectable ? row.id : 0, row.text.c_str());
+  }
+  return menu;
+}
+
+// Opens the settings center on one of its pages. Keep in sync with
+// BambooSettings/Program.cs: `/page N` (see Pages.cs for the page numbers).
+static void OpenSettingsPage(const std::wstring& dir, int page, int lang) {
+  const std::wstring exe = dir + L"\\BambooSettings.exe";
+  if (dir.empty() ||
+      GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    const std::wstring msg =
+        std::wstring(bamboo_menu::Tr(lang, L"未找到设置中心：",
+                                     L"找不到設定中心：",
+                                     L"Settings Center not found: ")) +
+        exe;
+    MessageBoxW(NULL, msg.c_str(), L"BambooIME", MB_ICONERROR | MB_OK);
+    return;
+  }
+  const std::wstring args = L"/page " + std::to_wstring(page);
+  ShellExecuteW(NULL, L"open", exe.c_str(), args.c_str(), dir.c_str(),
+                SW_SHOWNORMAL);
 }
 
 CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
@@ -105,7 +163,7 @@ STDMETHODIMP CLangBarItemButton::GetInfo(TF_LANGBARITEMINFO* pInfo) {
   pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU |
                    TF_LBI_STYLE_SHOWNINTRAY;
   pInfo->ulSort = 1;
-  lstrcpyW(pInfo->szDescription, L"WeaselTSF Button");
+  lstrcpyW(pInfo->szDescription, L"BambooIME 苍竹输入法");
   return S_OK;
 }
 
@@ -148,49 +206,66 @@ STDMETHODIMP CLangBarItemButton::GetTooltipString(BSTR* pbstrToolTip) {
   return (*pbstrToolTip == NULL) ? E_OUTOFMEMORY : S_OK;
 }
 
+void CLangBarItemButton::ToggleInputMode() {
+  _pTextService->_HandleLangBarMenuSelect(
+      ascii_mode ? ID_WEASELTRAY_DISABLE_ASCII : ID_WEASELTRAY_ENABLE_ASCII);
+  ascii_mode = !ascii_mode;
+  if (_pLangBarItemSink) {
+    _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
+  }
+}
+
 STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
                                          POINT pt,
                                          const RECT* prcArea) {
   if (click == TF_LBI_CLK_LEFT) {
-    _pTextService->_HandleLangBarMenuSelect(
-        ascii_mode ? ID_WEASELTRAY_DISABLE_ASCII : ID_WEASELTRAY_ENABLE_ASCII);
-    ascii_mode = !ascii_mode;
-    if (_pLangBarItemSink) {
-      _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
-    }
+    ToggleInputMode();
   } else if (click == TF_LBI_CLK_RIGHT) {
     /* Open menu */
     HWND hwnd = _pTextService->_GetFocusedContextWindow();
     if (hwnd != NULL) {
-      LANGID langid = get_language_id();
-      HMENU menu;
-      if (langid == TEXTSERVICE_LANGID_HANS) {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANS));
-      } else if (langid == TEXTSERVICE_LANGID_HANT) {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANT));
+      const int lang = GetLangBarMenuLang(get_language_id());
+      const bamboo_menu::MenuState state = MakeLangBarMenuState(
+          _pTextService->_GetStatus(), ascii_mode, lang);
+      UINT wID = 0;
+      bamboo_menu::MenuModel model;
+      if (model.Create(state, bamboo_menu::DpiForWindowCompat(hwnd))) {
+        // Owner-drawn popup (icons, grouping). Tracked on a private helper
+        // window so the foreign host window's message handling is irrelevant.
+        wID = bamboo_menu::TrackOwnedPopup(model.hmenu(), pt, g_hInst);
+        model.Destroy();
       } else {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+        HMENU menu = CreatePlainMenu(state);
+        if (menu) {
+          wID = TrackPopupMenuEx(
+              menu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
+              pt.y, hwnd, NULL);
+          DestroyMenu(menu);
+        }
       }
-      HMENU popupMenu = GetSubMenu(menu, 0);
-      UINT wID = TrackPopupMenuEx(
-          popupMenu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
-          pt.y, hwnd, NULL);
-      DestroyMenu(menu);
-      _pTextService->_HandleLangBarMenuSelect(wID);
+      if (wID != 0) _pTextService->_HandleLangBarMenuSelect(wID);
     }
   }
   return S_OK;
 }
 
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
-  HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
-  HMENU popupMenu = GetSubMenu(menu, 0);
-  HMENU2ITfMenu(popupMenu, pMenu);
-  DestroyMenu(menu);
+  // ITfMenu cannot carry icons; keep the labels/commands in sync with the
+  // shared table used by the icon popup.
+  const int lang = GetLangBarMenuLang(get_language_id());
+  const bamboo_menu::MenuState state = MakeLangBarMenuState(
+      _pTextService->_GetStatus(), ascii_mode, lang);
+  HMENU popupMenu = CreatePlainMenu(state);
+  if (popupMenu) {
+    HMENU2ITfMenu(popupMenu, pMenu);
+    DestroyMenu(popupMenu);
+  }
   return S_OK;
 }
 
 STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
+  // Status/header rows are display-only and carry no command.
+  if (wID == 0 || wID >= bamboo_menu::kRowHeader) return S_OK;
   _pTextService->_HandleLangBarMenuSelect(wID);
   return S_OK;
 }
@@ -221,7 +296,7 @@ STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
 }
 
 STDMETHODIMP CLangBarItemButton::GetText(BSTR* pbstrText) {
-  *pbstrText = SysAllocString(L"WeaselTSF Button");
+  *pbstrText = SysAllocString(L"BambooIME 苍竹输入法");
   return (*pbstrText == NULL) ? E_OUTOFMEMORY : S_OK;
 }
 
@@ -295,6 +370,47 @@ std::wstring WeaselTSF::_GetRootDir() {
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   std::wstring dir{};
   switch (wID) {
+    case ID_WEASELTRAY_TOGGLE_INPUT_MODE:
+      if (_pLangBarButton) _pLangBarButton->ToggleInputMode();
+      break;
+    case ID_WEASELTRAY_VOICE: {
+      // TSF has no server handle: ask the voice helper directly (single
+      // instance; /toggle is forwarded through its named pipe). Fall back to
+      // the voice page of the settings center when the helper is missing.
+      RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot",
+                        dir);
+      const std::wstring exe = dir + L"\\BambooVoice.exe";
+      if (!dir.empty() && fs::exists(exe)) {
+        ShellExecuteW(NULL, L"open", exe.c_str(), L"/toggle", dir.c_str(),
+                      SW_HIDE);
+        break;
+      }
+      OpenSettingsPage(dir, 13, GetLangBarMenuLang(get_language_id()));
+      break;
+    }
+    case ID_WEASELTRAY_SETTINGS_PAGE_SCHEMES:
+    case ID_WEASELTRAY_SETTINGS_PAGE_TOOLS:
+    case ID_WEASELTRAY_SETTINGS_PAGE_THEME:
+    case ID_WEASELTRAY_SETTINGS_PAGE_CANDIDATE:
+    case ID_WEASELTRAY_ABOUT: {
+      // Page numbers follow BambooSettings/Pages.cs (Program.cs accepts
+      // `/page N`, 0..8): 1 scheme management, 3 theme, 4 appearance &
+      // candidates, 7 updates & about, 8 scheme tools.
+      int page = 1;
+      if (wID == ID_WEASELTRAY_SETTINGS_PAGE_THEME)
+        page = 3;
+      else if (wID == ID_WEASELTRAY_SETTINGS_PAGE_CANDIDATE)
+        page = 4;
+      else if (wID == ID_WEASELTRAY_SETTINGS_PAGE_TOOLS ||
+               wID == ID_WEASELTRAY_ABOUT) {
+        page = 8;
+      }
+      if (wID == ID_WEASELTRAY_ABOUT) page = 7;
+      RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot",
+                        dir);
+      OpenSettingsPage(dir, page, GetLangBarMenuLang(get_language_id()));
+      break;
+    }
     case ID_WEASELTRAY_RERUN_SERVICE:
     case ID_WEASELTRAY_INSTALLDIR:
       if (RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(),
@@ -310,27 +426,42 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
       }
       break;
     case ID_WEASELTRAY_USERCONFIG:
-      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
-                                   L"RimeUserDir", dir)) ||
-          dir.empty()) {
-        WCHAR _path[MAX_PATH] = {0};
-        ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
-        dir = std::wstring(_path);
+      {
+        // Keep the TSF DLL free of a link dependency on RimeWithWeasel:
+        // resolve the active BambooIME profile from our own registry key.
+        std::wstring root, active;
+        const WCHAR KEY[] = L"Software\\BambooIME";
+        if (RegGetStringValue(HKEY_CURRENT_USER, KEY, L"BambooRoot", root) ==
+                ERROR_SUCCESS &&
+            !root.empty()) {
+          if (RegGetStringValue(HKEY_CURRENT_USER, KEY,
+                                L"BambooActiveProfile", active) !=
+                  ERROR_SUCCESS ||
+              active.empty() || active == L"." || active == L".." ||
+              active.find_first_of(L"\\/:") != std::wstring::npos)
+            active = L"wanxiang-base";
+          dir = root + L"\\" + active;
+        } else {
+          WCHAR path[MAX_PATH] = {0};
+          ExpandEnvironmentStringsW(L"%AppData%\\BambooIME\\wanxiang-base",
+                                    path, _countof(path));
+          dir = path;
+        }
       }
       if (!dir.empty() && fs::exists(dir))
         open(dir);
       else
-        MessageBoxW(NULL, (L"Not found: " + dir).c_str(), L"RimeUserDir",
+        MessageBoxW(NULL, (L"Not found: " + dir).c_str(), L"BambooIME",
                     MB_ICONERROR | MB_OK);
       break;
     case ID_WEASELTRAY_LOGDIR:
       open(WeaselLogPath().wstring());
       break;
     case ID_WEASELTRAY_WIKI:
-      open(L"https://rime.im/docs/");
+      open(L"https://github.com/renwei0416-maker/BambooIME#readme");
       break;
     case ID_WEASELTRAY_FORUM:
-      open(L"https://rime.im/discuss/");
+      open(L"https://github.com/renwei0416-maker/BambooIME/issues");
       break;
     default:
       m_client.TrayCommand(wID);

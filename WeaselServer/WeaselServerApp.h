@@ -9,9 +9,10 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <winsparkle.h>
 
 #include "WeaselTrayIcon.h"
+#include "StatusBar.h"
+#include "BambooNotice.h"
 
 namespace fs = std::filesystem;
 
@@ -37,19 +38,7 @@ class WeaselServerApp {
   }
 
   static bool check_update() {
-    // when checked manually, show testing versions too
-    std::string feed_url = GetCustomResource("ManualUpdateFeedURL", "APPCAST");
-    std::wstring channel{};
-    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
-                                 L"UpdateChannel", channel);
-    if (!ret && channel == L"testing") {
-      feed_url = GetCustomResource("TestingManualUpdateFeedURL", "APPCAST");
-    }
-    if (!feed_url.empty()) {
-      win_sparkle_set_appcast_url(feed_url.c_str());
-    }
-    win_sparkle_check_update_with_ui();
-    return true;
+    return execute(install_dir() / L"BambooSettings.exe", L"/check-update");
   }
 
   static fs::path install_dir() {
@@ -65,9 +54,15 @@ class WeaselServerApp {
 
  protected:
   void SetupMenuHandlers();
+  void StartVoiceHelper();
+  void StopVoiceHelper();
+  void ToggleVoice();
 
   weasel::Server m_server;
   weasel::UI m_ui;
   WeaselTrayIcon tray_icon;
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
+  weasel::WeaselStatusBar status_bar;
+  bool m_voice_started = false;
+  BambooNotice m_notice;
 };

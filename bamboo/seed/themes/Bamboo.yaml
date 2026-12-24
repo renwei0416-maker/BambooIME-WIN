@@ -1,0 +1,475 @@
+# BambooIME 默认主题包（base，只读真相）
+# 一个主题文件 = 一个主题包：style 为整个主题包共享的候选样式；
+# preset_color_schemes 为该包内全部配色方案（浅/深/通用）。
+# 用户修改由同目录 companion 补丁 Bamboo.custom.yaml（顶层 patch:）承载；
+# 编译产物为 themes\build\Bamboo.yaml，由主题工作室生成，请勿直接编辑产物。
+schema: "bamboo-theme/2"
+id: Bamboo
+name: 苍竹
+author: BambooIME
+version: 2.0.0
+description: BambooIME 默认主题包：汇集青瓷·雨、墨玉·夜、苍竹·晨露、宣纸·暖四套中国名配色，共八套浅/深方案。
+# 设置中心界面自身使用的调色板（默认沿用苍竹·晨露；每个来源包的调色板保存在 bamboo_themes.<id>.ui）。
+ui:
+  light:
+    accent: "#2E6A4F"
+    accent_hover: "#245642"
+    sidebar: "#E7EFE9"
+    bg: "#F4F7F4"
+    surface: "#FFFFFF"
+    surface_alt: "#ECF2ED"
+    text: "#17261E"
+    muted: "#5F7166"
+    border: "#D9E3DC"
+    selection: "#DDEBE1"
+    on_accent: "#FFFFFF"
+  dark:
+    accent: "#7BC49A"
+    accent_hover: "#96D4B0"
+    sidebar: "#121E18"
+    bg: "#0F1814"
+    surface: "#17251E"
+    surface_alt: "#1D2E26"
+    text: "#E6F0E9"
+    muted: "#98AC9F"
+    border: "#2A3E33"
+    selection: "#223B2E"
+    on_accent: "#08140D"
+# 原四套内置主题的完整元数据（名称、描述、界面调色板、候选样式）在此保留，避免迁移丢配置。
+# 本段是 BambooIME 自有扩展，Rime / Weasel 不读取它。
+bamboo_themes:
+  bamboo-celadon:
+    name: 青瓷·雨
+    author: BambooIME
+    version: 1.0.0
+    description: 天青与雨雾蓝，温润明亮；深色如雨后青瓷，安静而清晰。
+    ui:
+      light:
+        accent: "#2C6F74"
+        accent_hover: "#225B60"
+        sidebar: "#E3EFF0"
+        bg: "#F3F8F8"
+        surface: "#FFFFFF"
+        surface_alt: "#EAF2F2"
+        text: "#14292C"
+        muted: "#5C7376"
+        border: "#D3E2E3"
+        selection: "#DCECEC"
+        on_accent: "#FFFFFF"
+      dark:
+        accent: "#82C8CD"
+        accent_hover: "#9BD8DC"
+        sidebar: "#101D1F"
+        bg: "#0C1719"
+        surface: "#132326"
+        surface_alt: "#1A2D30"
+        text: "#E3F0F0"
+        muted: "#92A9AA"
+        border: "#284044"
+        selection: "#20383B"
+        on_accent: "#071417"
+    style:
+      font_face: Microsoft YaHei UI
+      font_point: 13
+      layout:
+        corner_radius: 9
+        border: 1
+        shadow_radius: 6
+        margin_x: 14
+        margin_y: 8
+        spacing: 8
+        candidate_spacing: 6
+        hilite_padding_x: 4
+        hilite_padding_y: 4
+        hilite_spacing: 4
+  bamboo-ink:
+    name: 墨玉·夜
+    author: BambooIME
+    version: 1.0.0
+    description: 以墨为底，以玉为光。沉静、克制，适合夜间与暗色桌面。
+    ui:
+      light:
+        accent: "#3D5145"
+        accent_hover: "#2D3E34"
+        sidebar: "#E9ECE9"
+        bg: "#F4F6F4"
+        surface: "#FFFFFF"
+        surface_alt: "#EDF0ED"
+        text: "#1C2520"
+        muted: "#657169"
+        border: "#D9DFDA"
+        selection: "#DFE8E1"
+        on_accent: "#FFFFFF"
+      dark:
+        accent: "#D7C79B"
+        accent_hover: "#E7D9B3"
+        sidebar: "#111312"
+        bg: "#0B0D0C"
+        surface: "#151817"
+        surface_alt: "#1D2220"
+        text: "#ECE9E0"
+        muted: "#A2A198"
+        border: "#2D3330"
+        selection: "#253029"
+        on_accent: "#17150F"
+    style:
+      font_face: Microsoft YaHei UI
+      font_point: 13
+      layout:
+        corner_radius: 6
+        border: 1
+        shadow_radius: 6
+        margin_x: 14
+        margin_y: 8
+        spacing: 8
+        candidate_spacing: 6
+        hilite_padding_x: 4
+        hilite_padding_y: 4
+        hilite_spacing: 4
+  bamboo-jade:
+    name: 苍竹·晨露
+    author: BambooIME
+    version: 1.0.0
+    description: 竹叶青与晨雾白。浅色清透，深色沉静，适合长时间输入。
+    ui:
+      light:
+        accent: "#2E6A4F"
+        accent_hover: "#245642"
+        sidebar: "#E7EFE9"
+        bg: "#F4F7F4"
+        surface: "#FFFFFF"
+        surface_alt: "#ECF2ED"
+        text: "#17261E"
+        muted: "#5F7166"
+        border: "#D9E3DC"
+        selection: "#DDEBE1"
+        on_accent: "#FFFFFF"
+      dark:
+        accent: "#7BC49A"
+        accent_hover: "#96D4B0"
+        sidebar: "#121E18"
+        bg: "#0F1814"
+        surface: "#17251E"
+        surface_alt: "#1D2E26"
+        text: "#E6F0E9"
+        muted: "#98AC9F"
+        border: "#2A3E33"
+        selection: "#223B2E"
+        on_accent: "#08140D"
+    style:
+      font_face: Microsoft YaHei UI
+      font_point: 13
+      layout:
+        corner_radius: 8
+        border: 2
+        shadow_radius: 8
+        margin_x: 14
+        margin_y: 8
+        spacing: 8
+        candidate_spacing: 6
+        hilite_padding_x: 4
+        hilite_padding_y: 4
+        hilite_spacing: 4
+  bamboo-paper:
+    name: 宣纸·暖
+    author: BambooIME
+    version: 1.0.0
+    description: 米白宣纸与暖茶色，低对比、无打扰，适合阅读与写作。
+    ui:
+      light:
+        accent: "#8F5A37"
+        accent_hover: "#77482A"
+        sidebar: "#F1EAE1"
+        bg: "#F8F4EE"
+        surface: "#FFFDF9"
+        surface_alt: "#F1EBE2"
+        text: "#2E251E"
+        muted: "#786B5F"
+        border: "#E4D9CB"
+        selection: "#EFE1D2"
+        on_accent: "#FFFFFF"
+      dark:
+        accent: "#DCA675"
+        accent_hover: "#EAB98D"
+        sidebar: "#1D1915"
+        bg: "#171411"
+        surface: "#211C17"
+        surface_alt: "#2A241D"
+        text: "#F1E9DF"
+        muted: "#B8AA9B"
+        border: "#3D342B"
+        selection: "#372C23"
+        on_accent: "#21170F"
+    style:
+      font_face: Microsoft YaHei UI
+      font_point: 13
+      layout:
+        corner_radius: 10
+        border: 1
+        shadow_radius: 6
+        margin_x: 15
+        margin_y: 8
+        spacing: 8
+        candidate_spacing: 6
+        hilite_padding_x: 4
+        hilite_padding_y: 4
+        hilite_spacing: 4
+  # 微信 WeChat 浅/深候选配色（wechat-light / wechat-dark）对应的设置中心调色板。
+  # 配色角色应用为微信浅/深时，active_theme 会同步为 wechat，设置中心界面随之切换为以下浅/深配色。
+  wechat:
+    name: 微信WeChat
+    author: RenWei
+    version: 1.0.0
+    description: 取自微信 WeChat 浅色与深色候选配色的设置中心调色板；与 wechat-light / wechat-dark 两套候选配色同步。
+    ui:
+      light:
+        accent: "#3F8F22"
+        accent_hover: "#357A1C"
+        sidebar: "#EEF3E8"
+        bg: "#F5F7F1"
+        surface: "#FFFFFF"
+        surface_alt: "#EDF2E6"
+        text: "#1F2A19"
+        muted: "#66735F"
+        border: "#DCE4D2"
+        selection: "#E3EED7"
+        on_accent: "#FFFFFF"
+      dark:
+        accent: "#8CCB55"
+        accent_hover: "#A3DA70"
+        sidebar: "#12160F"
+        bg: "#10130D"
+        surface: "#191E15"
+        surface_alt: "#22291B"
+        text: "#ECF2E5"
+        muted: "#A3AE9A"
+        border: "#303A28"
+        selection: "#28341D"
+        on_accent: "#10200A"
+# 整个主题包共享的候选窗样式（默认沿用原苍竹·晨露的样式）。键名与 Weasel UIStyle 一致。
+style:
+  font_face: Microsoft YaHei UI
+  font_point: 13
+  label_font_face: Microsoft YaHei UI
+  label_font_point: 13
+  comment_font_face: Microsoft YaHei UI
+  comment_font_point: 13
+  inline_preedit: true
+  preedit_type: composition
+  antialias_mode: default
+  hover_type: semi_hilite
+  layout:
+    type: horizontal
+    align_type: top
+    corner_radius: 8
+    border: 2
+    shadow_radius: 8
+    shadow_offset_x: 0
+    shadow_offset_y: 2
+    margin_x: 14
+    margin_y: 8
+    spacing: 8
+    candidate_spacing: 6
+    hilite_padding_x: 4
+    hilite_padding_y: 4
+    hilite_spacing: 4
+    hilited_corner_radius: 8
+    min_width: 0
+    max_width: 0
+    min_height: 0
+    max_height: 0
+    baseline: 0
+    linespacing: 0
+  color_scheme: bamboo-jade-light
+  color_scheme_dark: bamboo-jade-dark
+preset_color_schemes:
+  bamboo-celadon-light:
+    name: 青瓷·雨（浅）
+    author: BambooIME
+    color_format: argb
+    text_color: 0x14292c
+    back_color: 0xf8fcfc
+    border_color: 0xbdd5d7
+    shadow_color: 0x33000000
+    hilited_text_color: 0x14292c
+    hilited_back_color: 0xe0eeee
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0xffffff
+    hilited_candidate_back_color: 0x2c6f74
+    hilited_candidate_shadow_color: 0x332c6f74
+    candidate_text_color: 0x14292c
+    candidate_back_color: 0xf8fcfc
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0x5e7577
+    hilited_comment_text_color: 0xf0ffff
+    label_color: 0x618486
+  bamboo-celadon-dark:
+    name: 青瓷·雨（深）
+    author: BambooIME
+    color_format: argb
+    text_color: 0xe3f0f0
+    back_color: 0x142326
+    border_color: 0x2e4a4e
+    shadow_color: 0x99000000
+    hilited_text_color: 0xffffff
+    hilited_back_color: 0x233b3f
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0x071417
+    hilited_candidate_back_color: 0x82c8cd
+    hilited_candidate_shadow_color: 0x4482c8cd
+    candidate_text_color: 0xe3f0f0
+    candidate_back_color: 0x142326
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0x92a9aa
+    hilited_comment_text_color: 0x0c2427
+    label_color: 0x86a2a4
+  bamboo-ink-light:
+    name: 墨玉·夜（浅）
+    author: BambooIME
+    color_format: argb
+    text_color: 0x1c2520
+    back_color: 0xffffff
+    border_color: 0xbcc6be
+    shadow_color: 0x44000000
+    hilited_text_color: 0x1c2520
+    hilited_back_color: 0xe4ebe5
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0xffffff
+    hilited_candidate_back_color: 0x3d5145
+    hilited_candidate_shadow_color: 0x333d5145
+    candidate_text_color: 0x1c2520
+    candidate_back_color: 0xffffff
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0x66736a
+    hilited_comment_text_color: 0xffffff
+    label_color: 0x6f7d73
+  bamboo-ink-dark:
+    name: 墨玉·夜（深）
+    author: BambooIME
+    color_format: argb
+    text_color: 0xece9e0
+    back_color: 0x181b19
+    border_color: 0x343a36
+    shadow_color: 0xaa000000
+    hilited_text_color: 0xffffff
+    hilited_back_color: 0x272e2a
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0x17150f
+    hilited_candidate_back_color: 0xd7c79b
+    hilited_candidate_shadow_color: 0x55d7c79b
+    candidate_text_color: 0xece9e0
+    candidate_back_color: 0x181b19
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0xa2a198
+    hilited_comment_text_color: 0x2a2418
+    label_color: 0x9b9a8d
+  bamboo-jade-light:
+    name: 苍竹·晨露（浅）
+    author: BambooIME
+    color_format: argb
+    text_color: 0x1b2b22
+    back_color: 0xf7faf6
+    border_color: 0xcbdccf
+    shadow_color: 0x55000000
+    hilited_text_color: 0x1b2b22
+    hilited_back_color: 0xe3eee5
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0xffffff
+    hilited_candidate_back_color: 0x2e6a4f
+    hilited_candidate_shadow_color: 0x332e6a4f
+    candidate_text_color: 0x1b2b22
+    candidate_back_color: 0xf7faf6
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0x63796b
+    hilited_comment_text_color: 0xffffff
+    label_color: 0x6b8574
+  bamboo-jade-dark:
+    name: 苍竹·晨露（深）
+    author: BambooIME
+    color_format: argb
+    text_color: 0xe6f0e9
+    back_color: 0x142019
+    border_color: 0x33483c
+    shadow_color: 0x99000000
+    hilited_text_color: 0xffffff
+    hilited_back_color: 0x24362c
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0x0b1a12
+    hilited_candidate_back_color: 0x8fd0aa
+    hilited_candidate_shadow_color: 0x558fd0aa
+    candidate_text_color: 0xe6f0e9
+    candidate_back_color: 0x142019
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0x9db4a6
+    hilited_comment_text_color: 0x173022
+    label_color: 0x86a18f
+  bamboo-paper-light:
+    name: 宣纸·暖（浅）
+    author: BambooIME
+    color_format: argb
+    text_color: 0x2e251e
+    back_color: 0xfffdf9
+    border_color: 0xe4d9cb
+    shadow_color: 0x33000000
+    hilited_text_color: 0x2e251e
+    hilited_back_color: 0xf0e5d8
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0xffffff
+    hilited_candidate_back_color: 0x8f5a37
+    hilited_candidate_shadow_color: 0x338f5a37
+    candidate_text_color: 0x2e251e
+    candidate_back_color: 0xfffdf9
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0x7d6c5b
+    hilited_comment_text_color: 0xfff6ec
+    label_color: 0x917862
+  bamboo-paper-dark:
+    name: 宣纸·暖（深）
+    author: BambooIME
+    color_format: argb
+    text_color: 0xf1e9df
+    back_color: 0x211c17
+    border_color: 0x3d342b
+    shadow_color: 0x99000000
+    hilited_text_color: 0xffffff
+    hilited_back_color: 0x372e25
+    hilited_shadow_color: 0x00000000
+    hilited_candidate_text_color: 0x21170f
+    hilited_candidate_back_color: 0xdca675
+    hilited_candidate_shadow_color: 0x44dca675
+    candidate_text_color: 0xf1e9df
+    candidate_back_color: 0x211c17
+    candidate_shadow_color: 0x00000000
+    comment_text_color: 0xb8aa9b
+    hilited_comment_text_color: 0x2a1f14
+    label_color: 0xa99480
+  wechat-light:
+    name: 微信WeChat（浅）
+    author: RenWei
+    back_color: 0xFFFFFF
+    border_color: 0xFFFFFF
+    candidate_text_color: 0x3c3c3c
+    comment_text_color: 0x999999
+    hilited_back_color: 0x79af22
+    hilited_candidate_back_color: 0x79af22
+    hilited_comment_text_color: 0xFFFFFF
+    hilited_label_color: 0xFFFFFF
+    hilited_text_color: 0xFFFFFF
+    label_color: 0x999999
+    shadow_color: 0x20000000
+    text_color: 0x424242
+  wechat-dark:
+    name: 微信WeChat（深）
+    author: RenWei
+    back_color: 0x151515
+    border_color: 0x151515
+    comment_text_color: 0xAEAEAE
+    font_face: "Microsoft YaHei"
+    hilited_back_color: 0xFFFFFF
+    hilited_candidate_back_color: 0x5E8F00
+    hilited_candidate_text_color: 0xFFFFFF
+    hilited_text_color: 0x5E8F00
+    label_color: 0x777777
+    shadow_color: 0xb4000000
+    text_color: 0xFFFFFF
+    translucency: true

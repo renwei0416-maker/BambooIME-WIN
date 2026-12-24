@@ -4,6 +4,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace weasel {
 class Deserializer;
@@ -17,6 +19,11 @@ struct ResponseParser {
   Status* p_status;
   Config* p_config;
   UIStyle* p_style;
+
+  // BambooIME 扩展指令（n16a 起）：server 下发的 bamboo.<name>=<value>。
+  // 普通 deserializer 只认 commit/ctx/status/config/style，这里单独收集，
+  // 由 WeaselTSF 在编辑会话里消费。
+  std::vector<std::pair<std::wstring, std::wstring> > bamboo;
 
   ResponseParser(std::wstring* commit,
                  Context* context = 0,

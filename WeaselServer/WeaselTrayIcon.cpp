@@ -1,6 +1,7 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselTrayIcon.h"
 #include <atlstr.h>
+#include <WeaselUtility.h>
 
 // nasty
 #include <resource.h>
@@ -17,7 +18,55 @@ WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
       m_schema_ascii_icon(),
       m_disabled(false) {}
 
-void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {}
+static int TrayMenuLang() {
+  const LANGID langid = get_language_id();
+  if (langid == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
+    return bamboo_menu::LangHans;
+  if (langid == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
+    return bamboo_menu::LangHant;
+  return bamboo_menu::LangEn;
+}
+
+// The tray popup comes from IDR_MENU_POPUP (CSystemTray loads it and calls us
+// right before TrackPopupMenu). Its static items are replaced by the rows of
+// the shared Bamboo menu model, so the tray and the language bar context menu
+// show the same groups, labels, drawn icons and command ids. The menu handle
+// itself stays owned by CSystemTray.
+void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {
+  if (!hMenu) return;
+  while (GetMenuItemCount(hMenu) > 0) {
+    if (!DeleteMenu(hMenu, 0, MF_BYPOSITION)) break;
+  }
+
+  bamboo_menu::MenuState state;
+  state.lang = TrayMenuLang();
+  state.ascii_mode = m_status.ascii_mode;
+  state.disabled = m_status.disabled;
+  state.schema_name = m_status.schema_name;
+  state.schema_id = m_status.schema_id;
+
+  UINT dpi = 96;
+  HWND hwnd = GetForegroundWindow();
+  if (hwnd) dpi = bamboo_menu::DpiForWindowCompat(hwnd);
+
+  if (!m_menu_model) m_menu_model.reset(new bamboo_menu::MenuModel());
+  if (m_menu_model->Populate(hMenu, state, dpi)) return;
+
+  // Fallback: plain Win32 items with the same ids. Owner-draw failures must
+  // never take the commands away.
+  m_menu_model.reset();
+  for (const bamboo_menu::Row& row : bamboo_menu::BuildRows(state)) {
+    if (row.kind == bamboo_menu::RowKind::Separator) {
+      AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+      continue;
+    }
+    const bool selectable =
+        row.kind == bamboo_menu::RowKind::Command && row.enabled;
+    const UINT flags =
+        selectable ? MF_STRING : (MF_STRING | MF_DISABLED | MF_GRAYED);
+    AppendMenuW(hMenu, flags, selectable ? row.id : 0, row.text.c_str());
+  }
+}
 
 BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {
   HMODULE hModule = GetModuleHandle(NULL);

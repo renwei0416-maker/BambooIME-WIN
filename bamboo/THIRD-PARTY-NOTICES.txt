@@ -1,0 +1,39 @@
+BambooIME 苍竹输入法 — 第三方组件声明
+====================================
+
+BambooIME 的设置中心、安装器、品牌资源和预装数据包含或依赖以下组件。各组件的版权归其作者所有，完整条款以随附文件或上游发布包中的许可证为准。
+
+1. Rime / Weasel 0.18.0（上游提交 4a21139c6cbd7157da36e404369e9ab596b931e6）
+   许可证：GNU General Public License v3.0
+   安装目录 LICENSE.txt 为完整 GPLv3 文本。
+   来源：https://github.com/rime/weasel
+
+2. librime 1.19.0 Windows MSVC 运行库及 Rime 依赖
+   来源：Rime 官方 1.19.0 Windows 发布包。librime 及其依赖组件（含 Boost、Lua、leveldb、marisa、yaml-cpp、OpenCC 等）的版权与许可证见上游仓库及其发布包。
+   来源：https://github.com/rime/librime
+
+3. Boost 1.84.0（构建期使用，部分库静态链接）
+   许可证：Boost Software License 1.0
+   来源：https://www.boost.org/
+
+4. 万象拼音 wanxiang-base（预装方案，版本 18.4.0）
+   来源：上游 Wanxiang 方案资源。作者与许可信息见安装目录 seed\profiles\wanxiang-base\README.md。
+   方案文件、词典与配套数据按其上游许可分发；BambooIME 仅新增 bamboo-package.json 元数据并打包。
+
+5. 7-Zip（7z.exe、7z.dll）
+   许可证：GNU LGPL，另含 unRAR 限制；见安装目录 7-zip-license.txt。
+   来源：https://www.7-zip.org/
+
+6. curl（curl.exe、curl-ca-bundle.crt）
+   许可证：curl license；见安装目录 COPYING-curl.txt。
+   来源：https://curl.se/
+
+7. Microsoft .NET Framework 4.8
+   BambooIME 设置中心以 C# / Windows Forms 编写并运行于 Windows 自带的 .NET Framework 4.8；.NET Framework 的运行库及许可由 Microsoft 提供。
+   来源：https://dotnet.microsoft.com/
+
+8. 图标与品牌资源
+   苍竹图标取自同一作者的 BambooIME Android 项目，仅用于 BambooIME 品牌标识。
+   来源：https://github.com/renwei0416-maker/BambooIME
+
+本文件不是法律意见。再分发或修改本项目时，请同时保留本文件、LICENSE.txt 以及预装方案目录内的原始 README 与许可声明。

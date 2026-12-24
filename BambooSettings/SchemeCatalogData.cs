@@ -1,0 +1,143 @@
+﻿using System;
+
+namespace BambooIME
+{
+    internal static class SchemeCatalogData
+    {
+        public const string BundledJson = @"
+{
+  ""version"": 1,
+  ""updatedAt"": ""2026-12-06"",
+  ""schemes"": [
+    {
+      ""id"": ""rime-wanxiang"",
+      ""name"": ""万象拼音"",
+      ""repo"": ""amzxyz/rime-wanxiang"",
+      ""branch"": ""wanxiang"",
+      ""type"": ""release"",
+      ""root"": """",
+      ""exclude"": [],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [],
+      ""release"": ""always"",
+      ""estSize"": 0,
+      ""note"": ""从 Release 安装：按变体分多个 zip（base/lite/pure + 辅码），体积随所选变体不同""
+    },
+    {
+      ""id"": ""rime-frost"",
+      ""name"": ""白霜拼音"",
+      ""repo"": ""gaboolic/rime-frost"",
+      ""branch"": ""master"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [""others/**"", ""scripts/**"", ""*.md"", ""*.png"", ""*.webp""],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [],
+      ""release"": ""auto"",
+      ""estSize"": 105,
+      ""note"": ""全拼/双拼通用，词库较大，同步后约 105 MB""
+    },
+    {
+      ""id"": ""rime-ice"",
+      ""name"": ""雾凇拼音"",
+      ""repo"": ""iDvel/rime-ice"",
+      ""branch"": ""main"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [],
+      ""release"": ""auto"",
+      ""estSize"": 48,
+      ""note"": ""雾凇拼音，含 cn_dicts 词库，同步后约 48 MB""
+    },
+    {
+      ""id"": ""rime-shuangpin-fuzhuma"",
+      ""name"": ""墨奇音形"",
+      ""repo"": ""gaboolic/rime-shuangpin-fuzhuma"",
+      ""branch"": ""main"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [],
+      ""release"": ""auto"",
+      ""estSize"": 335,
+      ""note"": ""双拼音形方案，cn_dicts_cell 词库很大，同步后约 335 MB，请预留空间""
+    },
+    {
+      ""id"": ""rime-crane"",
+      ""name"": ""凇鹤拼音"",
+      ""repo"": ""kchen0x/rime-crane"",
+      ""branch"": ""main"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [],
+      ""release"": ""auto"",
+      ""estSize"": 50,
+      ""note"": ""凇鹤拼音，同步后约 50 MB""
+    },
+    {
+      ""id"": ""rime-wubi86-jidian"",
+      ""name"": ""极点五笔86"",
+      ""repo"": ""KyleBing/rime-wubi86-jidian"",
+      ""branch"": ""master"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [""plum/**"", ""*.ico"", ""weasel.custom.yaml"", ""squirrel.custom.yaml""],
+      ""synthesizeDefault"": true,
+      ""schemaList"": [""wubi86_jidian"", ""wubi86_jidian_pinyin"", ""wubi86_jidian_trad"", ""wubi86_jidian_trad_pinyin"", ""numbers""],
+      ""release"": ""auto"",
+      ""estSize"": 4,
+      ""note"": ""极点五笔 86，体积极小（约 3.4 MB），仓库根没有 default.yaml，安装时会自动生成""
+    },
+    {
+      ""id"": ""rime-cangjie"",
+      ""name"": ""倉頡輸入"",
+      ""repo"": ""rime/rime-cangjie"",
+      ""branch"": ""master"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [""cangjie5""],
+      ""release"": ""auto"",
+      ""estSize"": 1,
+      ""note"": ""倉頡輸入（五代倉頡），约 0.6 MB；反查走全拼，缺依赖时可用「方案检测修复」""
+    },
+    {
+      ""id"": ""rime-tiger"",
+      ""name"": ""虎码"",
+      ""repo"": ""fcxxxz/rime-tiger"",
+      ""branch"": ""main"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [""docs/**"", ""scripts/**"", ""tests/**"", ""icons/**"", ""vendor/**"", ""01 */**"", ""Rime皮肤编辑器/**"", ""配置说明/**"", ""tigress_ci*"", ""tigress_simp_ci*""],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [""tiger"", ""tigress""],
+      ""release"": ""auto"",
+      ""estSize"": 48,
+      ""note"": ""虎码（单字 tiger / 词库 tigress），全字集 99144 字，同步后约 48 MB""
+    },
+    {
+      ""id"": ""rime-zhengma"",
+      ""name"": ""郑码"",
+      ""repo"": ""chen32768/zhengma_for_rime"",
+      ""branch"": ""master"",
+      ""type"": ""git"",
+      ""root"": """",
+      ""exclude"": [],
+      ""synthesizeDefault"": false,
+      ""schemaList"": [""zhengma"", ""zhengma_trad"", ""zhengma_pinyin""],
+      ""release"": ""auto"",
+      ""estSize"": 2,
+      ""note"": ""传统郑码 86 版，含郑码拼音反查；缺依赖时可用「方案检测修复」""
+    }
+  ]
+}
+
+";
+    }
+}

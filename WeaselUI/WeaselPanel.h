@@ -32,6 +32,7 @@ class WeaselPanel {
   BOOL Create(HWND parent, bool preview_mode = false);
   void SetPreviewMode(bool enabled) { m_preview_mode = enabled; }
   bool GetIsReposition() { return m_istorepos; }
+  bool RenderToPixels(std::vector<uint8_t>& pixels, int& width, int& height);
 
   static const int AUTOREV_TIMER = 20241209;
   static const int AUTOHIDE_TIMER = 20241107;
@@ -63,7 +64,9 @@ class WeaselPanel {
 
   void _UpdateOffsetY(CRect& arc, CRect& prc);
 
-  void DoPaint();
+  void DoPaint(std::vector<uint8_t>* capture = nullptr,
+               int* captureWidth = nullptr,
+               int* captureHeight = nullptr);
   void OnDestroy();
   HRESULT OnScroll(UINT uMsg, WPARAM wParam, LPARAM lParam);
   LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam);

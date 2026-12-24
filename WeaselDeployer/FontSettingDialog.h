@@ -312,7 +312,7 @@ class FontSettingDialog {
   wstring* m_font_face_ptr = nullptr;
   int* m_font_point_ptr = nullptr;
 
-  wstring m_text = L"Weasel Powered by Rime 聰明的輸入法懂我心意🎉🎉🎉";
+  wstring m_text = L"BambooIME 苍竹输入法 · 更懂你的输入习惯";
   std::unique_ptr<D2D> m_pD2D;
 
   HINSTANCE hInstance_;

@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 
 #include <WeaselIPCData.h>
 #include <thread>
@@ -97,6 +97,7 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 }
 
 STDMETHODIMP WeaselTSF::Deactivate() {
+  _StopBambooKeysTimer();
   m_client.EndSession();
 
   _InitTextEditSink(com_ptr<ITfDocumentMgr>());
@@ -173,7 +174,7 @@ ExitError:
 
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
   std::wstring _ToggleImeOnOpenClose{};
-  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\BambooIME",
                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
   _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
   if (m_client.Echo()) {
@@ -242,8 +243,9 @@ bool WeaselTSF::_EnsureServerConnected() {
     _Reconnect();
     retry++;
     if (retry >= 6) {
-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
-      const auto count_server_process = []() -> int {
+      HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerExclusiveMutex");
+      const std::wstring expectedServer = _GetRootDir() + L"\\WeaselServer.exe";
+      const auto count_server_process = [&]() -> int {
         int count = 0;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap == INVALID_HANDLE_VALUE)
@@ -252,8 +254,18 @@ bool WeaselTSF::_EnsureServerConnected() {
         pe.dwSize = sizeof(pe);
         if (Process32First(snap, &pe)) {
           do {
-            if (_wcsicmp(pe.szExeFile, L"WeaselServer.exe") == 0)
+            // Only count the server stored in our own installation directory:
+            // the upstream Weasel server uses the same executable name.
+            HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                      pe.th32ProcessID);
+            if (!proc)
+              continue;
+            WCHAR image[MAX_PATH] = {0};
+            DWORD imageSize = _countof(image);
+            if (QueryFullProcessImageNameW(proc, 0, image, &imageSize) &&
+                _wcsicmp(image, expectedServer.c_str()) == 0)
               count++;
+            CloseHandle(proc);
           } while (Process32Next(snap, &pe));
         }
         CloseHandle(snap);

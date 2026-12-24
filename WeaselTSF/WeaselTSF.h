@@ -3,6 +3,7 @@
 #include "Globals.h"
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
+#include <BambooKeys.h>
 
 class CCandidateList;
 class CLangBarItemButton;
@@ -135,6 +136,31 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   /* IPC */
   bool _EnsureServerConnected();
 
+  /* BambooIME 扩展功能（n16a 输入回退） */
+  void _ScheduleBambooRevert(com_ptr<ITfContext> pContext,
+                             const std::wstring& value);
+  bool _BambooClientRevertResult(int deleted) {
+    return m_client.BambooRevertResult(deleted);
+  }
+  bool _BambooClientNotice(unsigned notice) {
+    return m_client.BambooNotice(notice);
+  }
+
+  /* BambooIME 扩展功能（n16b AI 助手） */
+  // n16h：TSF 只负责采集剪贴板/光标前文本并回传给服务端；AI 结果由 WeaselServer
+  // 注入线程直接写入（真机上 TSF 的 SetTimer 回调不触发），不再有轮询定时器。
+  void _ScheduleBambooAi(com_ptr<ITfContext> pContext,
+                         const std::wstring& value);
+  bool _BambooClientAiText(const std::wstring& text) {
+    return m_client.BambooAiText(text);
+  }
+
+  /* BambooIME 扩展功能（n16c 快捷动作） */
+  void _ScheduleBambooKeys(com_ptr<ITfContext> pContext,
+                           const std::wstring& value);
+  void _BambooKeysTick();
+  void _StopBambooKeysTimer();
+
   /* UI */
   void _UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
   void _StartUI();
@@ -152,6 +178,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _InitDisplayAttributeGuidAtom();
 
   com_ptr<ITfThreadMgr> _GetThreadMgr() { return _pThreadMgr; }
+  // Read-only snapshot used by the language bar popup to show the current
+  // input state and scheme name.
+  const weasel::Status& _GetStatus() const { return _status; }
   void HandleUICallback(size_t* const sel,
                         size_t* const hov,
                         bool* const next,
@@ -241,4 +270,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;
   bool _hasPendingUI = false;
+  /* BambooIME（n16c 快捷动作）：按键序列定时器状态机 */
+  UINT_PTR _bambooKeysTimerId = 0;
+  std::vector<weasel::bamboo::ActionKeyStep> _bambooKeySteps;
+  size_t _bambooKeyStepIndex = 0;
+  int _bambooKeyGapMs = weasel::bamboo::kActionsDefaultKeyGapMs;
 };
