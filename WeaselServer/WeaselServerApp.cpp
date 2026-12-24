@@ -5,7 +5,9 @@
 WeaselServerApp::WeaselServerApp()
     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
       tray_icon(m_ui),
-      status_bar(m_ui) {
+      status_bar(m_ui),
+      triangle_menu(m_ui),
+      symbol_panel(m_ui) {
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
@@ -17,6 +19,12 @@ WeaselServerApp::WeaselServerApp()
                              std::wstring());
   });
   status_bar.SetVoiceHandler([this]() { ToggleVoice(); });
+  status_bar.SetSymbolsHandler([this]() { OnTriangleClicked(); });
+  weasel::TriangleMenu::Item symbol_panel_item;
+  symbol_panel_item.id = L"symbol_panel";
+  symbol_panel_item.label = L"符号面板";
+  symbol_panel_item.invoke = [this]() { ShowSymbolPanel(); };
+  triangle_menu.RegisterItem(std::move(symbol_panel_item));
   SetupMenuHandlers();
 }
 
@@ -54,12 +62,21 @@ int WeaselServerApp::Run() {
     LOG(ERROR) << "failed to create input status bar";
   else
     LOG(INFO) << "input status bar created";
+  if (!triangle_menu.Create(m_server.GetHWnd()))
+    LOG(ERROR) << "failed to create triangle menu";
+  if (!symbol_panel.Create(m_server.GetHWnd()))
+    LOG(ERROR) << "failed to create symbol panel";
   m_handler->OnUpdateUI([this]() {
     tray_icon.RequestRefresh();
     status_bar.RequestRefresh();
   });
-  m_handler->OnActivationChanged(
-      [this](bool active) { status_bar.OnActivationChanged(active); });
+  m_handler->OnActivationChanged([this](bool active) {
+    status_bar.OnActivationChanged(active);
+    if (!active) {
+      triangle_menu.RequestDismiss();
+      symbol_panel.RequestDismiss();
+    }
+  });
 
   LOG(INFO) << "initializing Rime handler";
   m_handler->Initialize();
@@ -79,6 +96,8 @@ int WeaselServerApp::Run() {
   LOG(INFO) << "IPC message loop returned: " << ret;
 
   StopVoiceHelper();
+  symbol_panel.Destroy();
+  triangle_menu.Destroy();
   m_notice.Destroy();
   tray_icon.DisableRefresh();
   status_bar.Destroy();
@@ -86,6 +105,38 @@ int WeaselServerApp::Run() {
   m_ui.Destroy();
   tray_icon.RemoveIcon();
   return ret;
+}
+
+void WeaselServerApp::OnTriangleClicked() {
+  if (symbol_panel.IsVisible()) {
+    symbol_panel.Hide();
+    triangle_menu.Hide();
+    return;
+  }
+  if (triangle_menu.IsVisible()) {
+    triangle_menu.Hide();
+    return;
+  }
+  RECT anchor = {0, 0, 0, 0};
+  if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
+    LOG(WARNING) << "symbols button is not visible on the status bar";
+    return;
+  }
+  triangle_menu.ShowAt(anchor);
+}
+
+void WeaselServerApp::ShowSymbolPanel() {
+  triangle_menu.Hide();
+  if (symbol_panel.IsVisible()) {
+    symbol_panel.Hide();
+    return;
+  }
+  RECT anchor = {0, 0, 0, 0};
+  if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
+    LOG(WARNING) << "symbols button is not visible on the status bar";
+    return;
+  }
+  symbol_panel.ShowAt(anchor);
 }
 
 // BambooVoice.exe owns microphone capture, offline recognition and text

@@ -12,6 +12,8 @@
 
 #include "WeaselTrayIcon.h"
 #include "StatusBar.h"
+#include "TriangleMenu.h"
+#include "SymbolPanel.h"
 #include "BambooNotice.h"
 
 namespace fs = std::filesystem;
@@ -54,6 +56,11 @@ class WeaselServerApp {
 
  protected:
   void SetupMenuHandlers();
+  // Triangle button: opens the little triangle menu; the menu's "符号面板"
+  // item opens the symbol panel.  Both popups are layered, never-activated
+  // windows so they do not steal focus from the edit field.
+  void OnTriangleClicked();
+  void ShowSymbolPanel();
   void StartVoiceHelper();
   void StopVoiceHelper();
   void ToggleVoice();
@@ -63,6 +70,8 @@ class WeaselServerApp {
   WeaselTrayIcon tray_icon;
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
   weasel::WeaselStatusBar status_bar;
+  weasel::TriangleMenu triangle_menu;
+  weasel::SymbolPanel symbol_panel;
   bool m_voice_started = false;
   BambooNotice m_notice;
 };

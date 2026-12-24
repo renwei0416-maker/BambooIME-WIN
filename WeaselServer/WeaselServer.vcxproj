@@ -496,6 +496,9 @@
     <ClCompile Include="WeaselTrayIcon.cpp" />
     <ClCompile Include="StatusBar.cpp" />
     <ClCompile Include="BambooNotice.cpp" />
+    <ClCompile Include="SymbolUsage.cpp" />
+    <ClCompile Include="TriangleMenu.cpp" />
+    <ClCompile Include="SymbolPanel.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h" />
@@ -506,6 +509,12 @@
     <ClInclude Include="WeaselTrayIcon.h" />
     <ClInclude Include="StatusBar.h" />
     <ClInclude Include="BambooNotice.h" />
+    <ClInclude Include="BambooPopup.h" />
+    <ClInclude Include="SymbolTheme.h" />
+    <ClInclude Include="SymbolUsage.h" />
+    <ClInclude Include="TriangleMenu.h" />
+    <ClInclude Include="SymbolPanel.h" />
+    <ClInclude Include="SymbolPagesData.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="WeaselServer.rc" />

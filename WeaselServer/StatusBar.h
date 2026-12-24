@@ -19,6 +19,7 @@ enum class StatusBarIcon {
   None,
   Gear,
   Microphone,
+  Triangle,
 };
 
 // A small, register-driven input status bar in the spirit of the KawaiiBar
@@ -79,6 +80,9 @@ class WeaselStatusBar {
   bool InvokeButton(const std::wstring& id);
   // Snapshot of the registry as rendered for the most recently applied status.
   std::vector<ButtonView> Buttons() const;
+  // Screen-space rectangle of a currently visible slot (used to anchor popups
+  // such as the triangle menu and the symbol panel).
+  bool GetButtonScreenRect(const std::wstring& id, RECT& out) const;
 
   void SetOptionHandler(
       std::function<void(const std::string&, bool)> callback) {
@@ -89,6 +93,9 @@ class WeaselStatusBar {
   }
   void SetVoiceHandler(std::function<void()> callback) {
     m_voice_callback = std::move(callback);
+  }
+  void SetSymbolsHandler(std::function<void()> callback) {
+    m_symbols_callback = std::move(callback);
   }
 
   // Command-line helpers (run before the single-instance/server path).
@@ -143,6 +150,7 @@ class WeaselStatusBar {
   std::function<void(const std::string&, bool)> m_option_callback;
   std::function<void()> m_settings_callback;
   std::function<void()> m_voice_callback;
+  std::function<void()> m_symbols_callback;
 
   UINT m_dpi = 96;
   float m_scale = 1.0f;
