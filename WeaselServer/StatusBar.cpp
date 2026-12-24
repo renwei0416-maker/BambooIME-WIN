@@ -213,23 +213,6 @@ void DrawMicrophone(Gdiplus::Graphics& graphics, const RECT& rect,
                     cx + 2.5f * unit, cy + 5.3f * unit);
 }
 
-// Downward-pointing triangle that opens the BambooIME triangle menu.  Built
-// in units of the slot height like the other status-bar icons.
-void DrawTriangle(Gdiplus::Graphics& graphics, const RECT& rect,
-                  COLORREF color) {
-  using namespace Gdiplus;
-  const float cx = (rect.left + rect.right) * 0.5f;
-  const float cy = (rect.top + rect.bottom) * 0.5f;
-  const float unit = (rect.bottom - rect.top) / 16.0f;
-  const float half_w = 3.7f * unit;
-  const float half_h = 2.6f * unit;
-  PointF points[3] = {PointF(cx - half_w, cy - half_h * 0.7f),
-                      PointF(cx + half_w, cy - half_h * 0.7f),
-                      PointF(cx, cy + half_h * 1.3f)};
-  SolidBrush brush(ToColor(color));
-  graphics.FillPolygon(&brush, points, 3);
-}
-
 void PumpMessages() {
   MSG message;
   while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -305,18 +288,6 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
       bar.m_option_callback("ascii_punct", !current);
   };
   bar.RegisterButton(std::move(punct));
-
-  // BambooIME 符号面板入口：三角形按钮（与 Android 状态栏一致）。单击它
-  // 打开小菜单；菜单中的“符号面板”项再打开符号面板。
-  StatusBarButton symbols;
-  symbols.id = L"symbols";
-  symbols.icon = StatusBarIcon::Triangle;
-  symbols.width = 34;
-  symbols.click = [&bar]() {
-    if (bar.m_symbols_callback)
-      bar.m_symbols_callback();
-  };
-  bar.RegisterButton(std::move(symbols));
 
   // BambooIME 语音输入：点击开始 / 结束听写。真正的录音与识别由
   // BambooVoice.exe 负责，状态条只发一个切换信号。它和齿轮一样是矢量
@@ -697,25 +668,6 @@ int WeaselStatusBar::SlotForButton(size_t button_index) const {
   return -1;
 }
 
-bool WeaselStatusBar::GetButtonScreenRect(const std::wstring& id,
-                                          RECT& out) const {
-  HWND hwnd = m_hwnd.load();
-  if (!hwnd)
-    return false;
-  for (size_t i = 0; i < m_buttons.size(); ++i) {
-    if (m_buttons[i].id != id)
-      continue;
-    const int slot = SlotForButton(i);
-    if (slot < 0 || slot >= static_cast<int>(m_slot_rects.size()))
-      return false;
-    RECT rect = m_slot_rects[static_cast<size_t>(slot)];
-    MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&rect), 2);
-    out = rect;
-    return true;
-  }
-  return false;
-}
-
 void WeaselStatusBar::EnsureMouseLeaveTracking() {
   if (m_tracking_mouse)
     return;
@@ -812,8 +764,6 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
       DrawGear(graphics, rect, foreground);
     } else if (button.icon == StatusBarIcon::Microphone) {
       DrawMicrophone(graphics, rect, foreground);
-    } else if (button.icon == StatusBarIcon::Triangle) {
-      DrawTriangle(graphics, rect, foreground);
     } else if (button.label) {
       const std::wstring label = button.label(m_last_status);
       RectF text_rect(static_cast<REAL>(rect.left),
@@ -1211,7 +1161,6 @@ int WeaselStatusBar::RunSelfTest() {
   WeaselStatusBar bar(ui);
   int settings_calls = 0;
   int voice_calls = 0;
-  int symbols_calls = 0;
   std::string last_option;
   bool last_value = false;
   bool option_called = false;
@@ -1230,9 +1179,8 @@ int WeaselStatusBar::RunSelfTest() {
   });
   bar.SetSettingsHandler([&]() { ++settings_calls; });
   bar.SetVoiceHandler([&]() { ++voice_calls; });
-  bar.SetSymbolsHandler([&]() { ++symbols_calls; });
 
-  check(bar.ButtonCount() == 7, "seven default buttons registered");
+  check(bar.ButtonCount() == 6, "six default buttons registered");
   check(bar.Create(nullptr) != FALSE, "status bar window created");
   bar.RequestRefresh();
   bar.OnActivationChanged(true);
@@ -1258,12 +1206,11 @@ int WeaselStatusBar::RunSelfTest() {
   {
     const auto values = labels();
     const bool caps_on = CapsLockIsOn();
-    check(values.size() == 7 && values[0] == L"中" &&
+    check(values.size() == 6 && values[0] == L"中" &&
               values[1] == (caps_on ? L"CAPS" : L"caps") &&
               values[2] == L"半" && values[3] == L"。，" &&
-              values[4].empty() && values[5].empty() &&
-              values[6].empty(),
-          "default labels are 中/caps/半/。，/triangle/mic/gear");
+              values[4].empty() && values[5].empty(),
+          "default labels are 中/caps/半/。，/mic/gear");
     WeaselStatusBar::ButtonView caps;
     check(find_view(L"caps", caps) && caps.active == caps_on &&
               !bar.InvokeButton(L"caps"),
@@ -1277,34 +1224,24 @@ int WeaselStatusBar::RunSelfTest() {
     check(find_view(L"settings", settings_view) &&
               settings_view.icon == StatusBarIcon::Gear,
           "settings is a gear icon button");
-    WeaselStatusBar::ButtonView symbols_view;
-    check(find_view(L"symbols", symbols_view) &&
-              symbols_view.icon == StatusBarIcon::Triangle &&
-              symbols_view.label.empty() && symbols_view.enabled,
-          "symbols is an enabled triangle icon button");
   }
   check(IsWindowVisible(bar.GetHwnd()) != FALSE,
         "visible after activation with a fresh status");
   {
     const auto ordered = bar.Buttons();
-    const bool triangle_at_4 =
-        ordered.size() == 7 && ordered[4].id == L"symbols" &&
-        ordered[4].icon == StatusBarIcon::Triangle;
-    const bool mic_at_5 =
-        ordered.size() == 7 && ordered[5].id == L"voice" &&
-        ordered[5].icon == StatusBarIcon::Microphone;
-    const bool gear_at_6 =
-        ordered.size() == 7 && ordered[6].id == L"settings" &&
-        ordered[6].icon == StatusBarIcon::Gear;
-    check(triangle_at_4 && mic_at_5 && gear_at_6,
-          "triangle, microphone and gear are registered in that order");
-    check(bar.m_slot_buttons.size() == 7 &&
+    const bool mic_at_4 =
+        ordered.size() == 6 && ordered[4].id == L"voice" &&
+        ordered[4].icon == StatusBarIcon::Microphone;
+    const bool gear_at_5 =
+        ordered.size() == 6 && ordered[5].id == L"settings" &&
+        ordered[5].icon == StatusBarIcon::Gear;
+    check(mic_at_4 && gear_at_5,
+          "microphone is registered directly left of the gear");
+    check(bar.m_slot_buttons.size() == 6 &&
               bar.m_buttons[bar.m_slot_buttons.back()].id == L"settings" &&
               bar.m_buttons[bar.m_slot_buttons[bar.m_slot_buttons.size() - 2]]
-                      .id == L"voice" &&
-              bar.m_buttons[bar.m_slot_buttons[bar.m_slot_buttons.size() - 3]]
-                      .id == L"symbols",
-          "gear rightmost, microphone left of it, triangle left of the microphone");
+                      .id == L"voice",
+          "gear is the rightmost slot and the microphone sits next to it");
   }
 
   // Exercise the real hit-testing/click path by sending button messages to
@@ -1362,8 +1299,6 @@ int WeaselStatusBar::RunSelfTest() {
         "gear invokes the settings handler");
   check(bar.InvokeButton(L"voice") && voice_calls == 1,
         "microphone invokes the voice toggle handler");
-  check(bar.InvokeButton(L"symbols") && symbols_calls == 1,
-        "triangle invokes the symbols handler");
 
   bar.OnActivationChanged(false);
   PumpMessages();
@@ -1385,7 +1320,7 @@ int WeaselStatusBar::RunSelfTest() {
         "visible after maintenance mode ends");
 
   bar.UnregisterButton(L"full_shape");
-  check(bar.ButtonCount() == 6, "button unregister removes an existing button");
+  check(bar.ButtonCount() == 5, "button unregister removes an existing button");
   {
     bool found_removed = false;
     for (const auto& button : bar.Buttons())
@@ -1398,11 +1333,11 @@ int WeaselStatusBar::RunSelfTest() {
   extra.label = [](const Status&) -> std::wstring { return L"增"; };
   extra.click = [&extra_calls]() { ++extra_calls; };
   bar.RegisterButton(std::move(extra));
-  check(bar.ButtonCount() == 7 && bar.InvokeButton(L"extra") &&
+  check(bar.ButtonCount() == 6 && bar.InvokeButton(L"extra") &&
             extra_calls == 1,
         "new button can be registered and invoked");
   bar.UnregisterButton(L"extra");
-  check(bar.ButtonCount() == 6, "registered extra button can be removed");
+  check(bar.ButtonCount() == 5, "registered extra button can be removed");
 
   // End-to-end settings contract: another process writes [statusbar] hidden
   // in the shared ini.  The timer must reread it, drop the slot, ignore its
@@ -1421,14 +1356,13 @@ int WeaselStatusBar::RunSelfTest() {
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     WeaselStatusBar::ButtonView ascii_view;
-    // full_shape was unregistered above, so six buttons remain in the
-    // registry; hiding ascii leaves five slots (caps, punct, triangle, voice,
-    // settings).
+    // full_shape was unregistered above, so five buttons remain in the
+    // registry; hiding ascii leaves four slots (caps, punct, voice, settings).
     check(find_view(L"ascii", ascii_view) && !ascii_view.visible &&
-              bar.m_slot_rects.size() == 5 && !bar.InvokeButton(L"ascii"),
+              bar.m_slot_rects.size() == 4 && !bar.InvokeButton(L"ascii"),
           "hidden ascii button leaves the layout and ignores clicks");
 
-    save_hidden(L"ascii,caps,full_shape,punct,symbols,voice,settings");
+    save_hidden(L"ascii,caps,full_shape,punct,voice,settings");
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     check(bar.m_slot_rects.empty() && !IsWindowVisible(bar.GetHwnd()),
@@ -1437,7 +1371,7 @@ int WeaselStatusBar::RunSelfTest() {
     save_hidden(original[0] ? original : nullptr);
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
-    check(bar.m_slot_rects.size() == 6 && IsWindowVisible(bar.GetHwnd()),
+    check(bar.m_slot_rects.size() == 5 && IsWindowVisible(bar.GetHwnd()),
           "restoring hidden config restores slots and visibility");
   }
   bar.Destroy();

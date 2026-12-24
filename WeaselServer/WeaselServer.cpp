@@ -15,7 +15,6 @@
 #include <memory>
 #include <atlstr.h>
 #include "StatusBar.h"
-#include "SymbolPanel.h"
 #pragma comment(lib, "Shcore.lib")
 CAppModule _Module;
 
@@ -73,15 +72,6 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     _Module.Term();
     ::CoUninitialize();
     return statusbar_result;
-  }
-
-  // BambooIME（n16o）: 符号面板 / 三角菜单的自测与预览模式，同样在单实例
-  // 分流之前处理，不碰 Rime、TSF 会话或正在运行的 WeaselServer。
-  const int bamboo_symbol_result = weasel::RunBambooSymbolCommand(lpstrCmdLine);
-  if (bamboo_symbol_result >= 0) {
-    _Module.Term();
-    ::CoUninitialize();
-    return bamboo_symbol_result;
   }
 
   if (!wcscmp(L"/userdir", lpstrCmdLine)) {
