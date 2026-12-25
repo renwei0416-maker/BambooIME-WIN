@@ -33,6 +33,37 @@ inline UINT DpiForWindowCompat(HWND hwnd) {
   return dpi ? dpi : 96;
 }
 
+// Resolve the DPI of the monitor that owns a screen-space anchor.  A popup is
+// created on one monitor and then moved to the status bar's monitor, so
+// GetDpiForWindow on the hidden window would still report the old monitor.
+inline UINT DpiForRectCompat(const RECT& rect) {
+  const POINT anchor = {rect.left, rect.top};
+  const HMONITOR monitor =
+      MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+  using GetDpiForMonitorFn =
+      HRESULT(WINAPI*)(HMONITOR, DWORD, UINT*, UINT*);
+  HMODULE shcore = LoadLibraryW(L"shcore.dll");
+  if (shcore) {
+    auto fn = reinterpret_cast<GetDpiForMonitorFn>(
+        GetProcAddress(shcore, "GetDpiForMonitor"));
+    UINT dpi_x = 96;
+    UINT dpi_y = 96;
+    // MDT_EFFECTIVE_DPI is the first enum value on Windows 8.1+.
+    const HRESULT hr =
+        fn ? fn(monitor, 0, &dpi_x, &dpi_y) : E_NOINTERFACE;
+    FreeLibrary(shcore);
+    if (SUCCEEDED(hr) && dpi_x)
+      return dpi_x;
+  }
+  HWND anchor_window = WindowFromPoint(anchor);
+  if (anchor_window) {
+    const UINT dpi = DpiForWindowCompat(anchor_window);
+    if (dpi)
+      return dpi;
+  }
+  return DpiForWindowCompat(GetDesktopWindow());
+}
+
 inline Gdiplus::Color ToColor(COLORREF value, BYTE alpha = 255) {
   return Gdiplus::Color(alpha, GetRValue(value), GetGValue(value),
                         GetBValue(value));

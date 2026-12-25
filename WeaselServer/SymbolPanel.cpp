@@ -4,6 +4,7 @@
 #include "BambooPopup.h"
 #include "SymbolPagesData.h"
 #include "SymbolTheme.h"
+#include "StatusBarTheme.h"
 #include "TriangleMenu.h"
 
 #include <BambooMenu.h>
@@ -27,10 +28,11 @@ const UINT SymbolPanel::WM_SYMBOL_DISMISS;
 const UINT SymbolPanel::WM_SYMBOL_ESCAPE;
 const UINT_PTR SymbolPanel::kToastTimer;
 const UINT_PTR SymbolPanel::kLongPressTimer;
+const UINT_PTR SymbolPanel::kThemeTimer;
 const UINT SymbolPanel::kLongPressMs;
+const UINT SymbolPanel::kThemePollMs;
 
 SymbolPanel* SymbolPanel::s_hook_owner = nullptr;
-HHOOK SymbolPanel::s_mouse_hook = nullptr;
 HHOOK SymbolPanel::s_key_hook = nullptr;
 
 namespace {
@@ -196,17 +198,14 @@ bool InjectUnicodeText(const std::wstring& text) {
   return sent == total;
 }
 
-// n16q: the symbol panel always uses the status bar's black surface with
-// white glyphs, regardless of whether the active theme is light or dark.
-SymbolTheme StatusBarPanelTheme() {
-  SymbolTheme theme;
-  theme.back = RGB(35, 35, 39);     // WeaselStatusBar kBarBackground
-  theme.key_bg = RGB(47, 47, 53);   // group popup / confirm surface
-  theme.text = RGB(255, 255, 255);  // symbols and tab labels
-  theme.key_text = RGB(255, 255, 255);
-  theme.sub = RGB(166, 166, 174);   // secondary labels and dividers
-  theme.accent = RGB(76, 175, 80);  // tender green, like the active button
-  return theme;
+// n16q: in default mode the symbol panel uses the status bar's black surface
+// with white glyphs.  Follow-theme mode maps the same resolver as the status
+// bar, so the panel keeps the selected theme's background, text and highlight.
+SymbolTheme StatusBarPanelTheme(const UIStyle& style, bool follow_theme) {
+  using namespace bamboo_statusbar_theme;
+  return ResolvePalette(style, follow_theme ? ColorMode::FollowTheme
+                                            : ColorMode::Default)
+      .popup;
 }
 
 void FillTabArrow(Gdiplus::Graphics& g, const RECT& rect, COLORREF color,
@@ -307,6 +306,7 @@ void SymbolPanel::Destroy() {
     RemoveHooks();
     KillTimer(m_hwnd, kToastTimer);
     KillTimer(m_hwnd, kLongPressTimer);
+    KillTimer(m_hwnd, kThemeTimer);
     HWND hwnd = m_hwnd;
     m_hwnd = nullptr;
     DestroyWindow(hwnd);
@@ -751,6 +751,20 @@ void SymbolPanel::CloseGroupPopup() {
   Paint();
 }
 
+bool SymbolPanel::SyncTheme() {
+  const bamboo_statusbar_theme::ColorMode mode =
+      bamboo_statusbar_theme::LoadColorMode(
+          bamboo_statusbar_theme::ConfigFilePath());
+  const bool follow = mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+  const unsigned long long signature = bamboo_statusbar_theme::PaletteSignature(
+      bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+  if (follow == m_follow_theme && signature == m_theme_signature)
+    return false;
+  m_follow_theme = follow;
+  m_theme_signature = signature;
+  return true;
+}
+
 void SymbolPanel::ShowAt(const RECT& anchor_screen_rect) {
   if (!m_hwnd)
     return;
@@ -793,6 +807,8 @@ void SymbolPanel::ShowAt(const RECT& anchor_screen_rect) {
   m_tab_scroll_x = 0;
   KillTimer(m_hwnd, kToastTimer);
   KillTimer(m_hwnd, kLongPressTimer);
+  SyncTheme();
+  SetTimer(m_hwnd, kThemeTimer, kThemePollMs, nullptr);
   m_page = m_ui.status().ascii_mode ? bamboo_symbols::PAGE_EN
                                     : bamboo_symbols::PAGE_CN;
   m_group = 0;
@@ -813,6 +829,7 @@ void SymbolPanel::Hide() {
     return;
   KillTimer(m_hwnd, kToastTimer);
   KillTimer(m_hwnd, kLongPressTimer);
+  KillTimer(m_hwnd, kThemeTimer);
   RemoveHooks();
   m_group_popup_open = false;
   m_confirm_open = false;
@@ -1004,48 +1021,18 @@ bool SymbolPanel::Paint() {
 
 void SymbolPanel::InstallHooks() {
   s_hook_owner = this;
-  if (!s_mouse_hook)
-    s_mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, &SymbolPanel::MouseHookProc,
-                                     GetModuleHandleW(nullptr), 0);
   if (!s_key_hook)
     s_key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, &SymbolPanel::KeyHookProc,
                                    GetModuleHandleW(nullptr), 0);
 }
 
 void SymbolPanel::RemoveHooks() {
-  if (s_mouse_hook) {
-    UnhookWindowsHookEx(s_mouse_hook);
-    s_mouse_hook = nullptr;
-  }
   if (s_key_hook) {
     UnhookWindowsHookEx(s_key_hook);
     s_key_hook = nullptr;
   }
   if (s_hook_owner == this)
     s_hook_owner = nullptr;
-}
-
-LRESULT CALLBACK SymbolPanel::MouseHookProc(int code,
-                                            WPARAM wparam,
-                                            LPARAM lparam) {
-  if (code == HC_ACTION && s_hook_owner && s_hook_owner->m_hwnd) {
-    const bool button_down =
-        wparam == WM_LBUTTONDOWN || wparam == WM_RBUTTONDOWN ||
-        wparam == WM_MBUTTONDOWN || wparam == WM_NCLBUTTONDOWN ||
-        wparam == WM_NCRBUTTONDOWN || wparam == WM_NCMBUTTONDOWN ||
-        wparam == WM_XBUTTONDOWN || wparam == WM_NCXBUTTONDOWN;
-    if (button_down) {
-      const MSLLHOOKSTRUCT* info =
-          reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam);
-      RECT window = {0, 0, 0, 0};
-      GetWindowRect(s_hook_owner->m_hwnd, &window);
-      if (!PtInRect(&window, info->pt) &&
-          !PtInRect(&s_hook_owner->m_anchor, info->pt)) {
-        PostMessageW(s_hook_owner->m_hwnd, WM_SYMBOL_DISMISS, 0, 0);
-      }
-    }
-  }
-  return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
 LRESULT CALLBACK SymbolPanel::KeyHookProc(int code,
@@ -1077,7 +1064,8 @@ void SymbolPanel::Draw(Gdiplus::Graphics& g, int width, int height) {
     RebuildTabs(false);
     UpdateScrollRange();
   }
-  const SymbolTheme theme = StatusBarPanelTheme();
+  const SymbolTheme theme =
+      StatusBarPanelTheme(m_ui.style(), m_follow_theme);
   const float s = m_scale;
 
   Gdiplus::GraphicsPath panel_path;
@@ -1169,7 +1157,8 @@ void SymbolPanel::Draw(Gdiplus::Graphics& g, int width, int height) {
 }
 
 void SymbolPanel::DrawExitButton(Gdiplus::Graphics& g) {
-  const SymbolTheme theme = StatusBarPanelTheme();
+  const SymbolTheme theme =
+      StatusBarPanelTheme(m_ui.style(), m_follow_theme);
   const float s = m_scale;
   const RECT rc = m_exit_rect;
   if (rc.right <= rc.left || rc.bottom <= rc.top)
@@ -1196,7 +1185,8 @@ void SymbolPanel::DrawExitButton(Gdiplus::Graphics& g) {
 }
 
 void SymbolPanel::DrawGrid(Gdiplus::Graphics& g) {
-  const SymbolTheme theme = StatusBarPanelTheme();
+  const SymbolTheme theme =
+      StatusBarPanelTheme(m_ui.style(), m_follow_theme);
   const float s = m_scale;
   const RECT area = m_grid_rect;
   const int view_w = area.right - area.left;
@@ -1351,7 +1341,8 @@ void SymbolPanel::DrawGrid(Gdiplus::Graphics& g) {
 void SymbolPanel::DrawGroupPopup(Gdiplus::Graphics& g,
                                  int width,
                                  int height) {
-  const SymbolTheme theme = StatusBarPanelTheme();
+  const SymbolTheme theme =
+      StatusBarPanelTheme(m_ui.style(), m_follow_theme);
   const float s = m_scale;
   Gdiplus::SolidBrush scrim(Gdiplus::Color(0x66, 0, 0, 0));
   g.FillRectangle(&scrim, 0, 0, width, height);
@@ -1367,7 +1358,7 @@ void SymbolPanel::DrawGroupPopup(Gdiplus::Graphics& g,
                      (REAL)(m_popup_rect.right - m_popup_rect.left - 1),
                      (REAL)(m_popup_rect.bottom - m_popup_rect.top - 1)),
       8.f * s);
-  Gdiplus::Pen border(bamboo_popup::ToColor(theme.sub, 0x55), 1.f);
+  Gdiplus::Pen border(bamboo_popup::ToColor(theme.key_sub, 0x55), 1.f);
   g.DrawPath(&border, &popup_path);
 
   const auto& pages = bamboo_symbols::Pages();
@@ -1457,7 +1448,8 @@ void SymbolPanel::DrawGroupPopup(Gdiplus::Graphics& g,
 }
 
 void SymbolPanel::DrawConfirmDialog(Gdiplus::Graphics& g) {
-  const SymbolTheme theme = StatusBarPanelTheme();
+  const SymbolTheme theme =
+      StatusBarPanelTheme(m_ui.style(), m_follow_theme);
   const float s = m_scale;
   Gdiplus::SolidBrush scrim(Gdiplus::Color(0x66, 0, 0, 0));
   g.FillRectangle(&scrim, 0.f, 0.f, (REAL)m_width, (REAL)m_height);
@@ -1499,7 +1491,7 @@ void SymbolPanel::DrawConfirmDialog(Gdiplus::Graphics& g) {
   {
     Gdiplus::Font body_font(family, 13.f * s, Gdiplus::FontStyleRegular,
                             Gdiplus::UnitPixel);
-    Gdiplus::SolidBrush brush(bamboo_popup::ToColor(theme.sub));
+    Gdiplus::SolidBrush brush(bamboo_popup::ToColor(theme.key_sub));
     const std::wstring body =
         L"\u4F1A\u6E05\u6389\u6240\u6709\u7B26\u53F7\u7684\u4E0A\u5C4F\u6B21"
         L"\u6570\uFF0C\n"
@@ -1547,7 +1539,8 @@ void SymbolPanel::DrawConfirmDialog(Gdiplus::Graphics& g) {
 void SymbolPanel::DrawToast(Gdiplus::Graphics& g) {
   if (m_toast.empty())
     return;
-  const SymbolTheme theme = StatusBarPanelTheme();
+  const SymbolTheme theme =
+      StatusBarPanelTheme(m_ui.style(), m_follow_theme);
   const float s = m_scale;
   Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
   Gdiplus::FontFamily segoe(L"Segoe UI");
@@ -1823,6 +1816,9 @@ LRESULT SymbolPanel::HandleMessage(UINT message,
           m_long_press_fired = true;
           OpenClearConfirm();
         }
+      } else if (wparam == kThemeTimer) {
+        if (SyncTheme())
+          Paint();
       }
       return 0;
     }
@@ -1971,6 +1967,21 @@ int SymbolPanel::RunSelfTest() {
           L"dark theme: key text readable");
     check(Luminance(dark_theme.text) > Luminance(dark_theme.back),
           L"dark theme text is lighter than background");
+
+    // The production popup path resolves the status-bar palette, not the
+    // legacy LoadSymbolTheme helper above.  Opposing popup surfaces must get
+    // separate secondary colours: the confirmation body is drawn on key_bg.
+    UIStyle split_surfaces = {};
+    split_surfaces.back_color = 0xff000000;            // opaque black
+    split_surfaces.candidate_back_color = 0xffffffff;  // opaque white
+    split_surfaces.candidate_text_color = 0xffffffff;  // opaque white
+    split_surfaces.comment_text_color = 0xffffffff;    // opaque white
+    const SymbolTheme split_theme =
+        StatusBarPanelTheme(split_surfaces, true);
+    check(Contrast(split_theme.back, split_theme.sub) >= 3.0,
+          L"follow theme: secondary text readable on popup back");
+    check(Contrast(split_theme.key_bg, split_theme.key_sub) >= 3.0,
+          L"follow theme: confirm text readable on key_bg");
   }
 
   // ---- window / entry page ------------------------------------------------
@@ -2108,7 +2119,10 @@ int SymbolPanel::RunSelfTest() {
     RECT label = panel.TabLabelClientRect(bamboo_symbols::PAGE_FAVORITE);
     POINT p = CenterOf(label);
     panel.HandleMessage(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(p.x, p.y));
-    PumpFor(750);
+    // Deliver the timer callback directly. A real WM_TIMER can be delayed or
+    // overtaken by a physical WM_MOUSEMOVE (which cancels a long press like a
+    // drag), so waiting here makes the logic test depend on the test desktop.
+    panel.HandleMessage(WM_TIMER, kLongPressTimer, 0);
     check(panel.ConfirmOpen(), L"long press on 常用 tab opens confirmation");
     panel.HandleMessage(WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
     check(panel.ConfirmOpen(), L"releasing after long press keeps dialog open");

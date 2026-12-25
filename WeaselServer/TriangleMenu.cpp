@@ -2,6 +2,7 @@
 #include "TriangleMenu.h"
 
 #include "BambooPopup.h"
+#include "StatusBarTheme.h"
 #include "SymbolTheme.h"
 
 #include <BambooMenu.h>
@@ -154,6 +155,7 @@ void TriangleMenu::Destroy() {
   HWND hwnd = m_hwnd;
   m_hwnd = nullptr;
   if (hwnd && IsWindow(hwnd)) {
+    KillTimer(hwnd, kThemeTimer);
     if (GetCapture() == hwnd)
       ReleaseCapture();
     DestroyWindow(hwnd);
@@ -210,6 +212,8 @@ void TriangleMenu::ShowAt(const RECT& anchor_screen_rect) {
   m_hover = -1;
   m_pressed = -1;
   m_tracking_mouse = false;
+  SyncTheme();
+  SetTimer(m_hwnd, kThemeTimer, kThemePollMs, nullptr);
   SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, m_width, m_height,
                SWP_NOACTIVATE | SWP_SHOWWINDOW);
   Paint();
@@ -218,6 +222,8 @@ void TriangleMenu::ShowAt(const RECT& anchor_screen_rect) {
 
 void TriangleMenu::Hide() {
   RemoveHooks();
+  if (m_hwnd)
+    KillTimer(m_hwnd, kThemeTimer);
   m_hover = -1;
   m_pressed = -1;
   if (m_hwnd && IsWindowVisible(m_hwnd))
@@ -233,6 +239,20 @@ bool TriangleMenu::Paint() {
       });
 }
 
+bool TriangleMenu::SyncTheme() {
+  const bamboo_statusbar_theme::ColorMode mode =
+      bamboo_statusbar_theme::LoadColorMode(
+          bamboo_statusbar_theme::ConfigFilePath());
+  const bool follow = mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+  const unsigned long long signature = bamboo_statusbar_theme::PaletteSignature(
+      bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+  if (follow == m_follow_theme && signature == m_theme_signature)
+    return false;
+  m_follow_theme = follow;
+  m_theme_signature = signature;
+  return true;
+}
+
 void TriangleMenu::Draw(Gdiplus::Graphics& graphics, int width, int height) {
   using namespace Gdiplus;
   graphics.Clear(Color(0, 0, 0, 0));
@@ -240,7 +260,14 @@ void TriangleMenu::Draw(Gdiplus::Graphics& graphics, int width, int height) {
   graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
   graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
 
-  const SymbolTheme theme = LoadSymbolTheme(m_ui.style());
+  // The menu shares the status bar resolver: fixed n16q dark in default mode,
+  // and the active theme's candidate fields in follow-theme mode.
+  const SymbolTheme theme =
+      bamboo_statusbar_theme::ResolvePalette(
+          m_ui.style(),
+          m_follow_theme ? bamboo_statusbar_theme::ColorMode::FollowTheme
+                         : bamboo_statusbar_theme::ColorMode::Default)
+          .popup;
   const float radius = 8.0f * m_scale;
   GraphicsPath background_path;
   bamboo_popup::AddRoundRect(
@@ -256,7 +283,7 @@ void TriangleMenu::Draw(Gdiplus::Graphics& graphics, int width, int height) {
       RectF(0.5f, 0.5f, static_cast<REAL>(width) - 1.0f,
             static_cast<REAL>(height) - 1.0f),
       radius);
-  Pen border(bamboo_popup::ToColor(theme.sub, 0x55), 1.0f);
+  Pen border(bamboo_popup::ToColor(theme.key_sub, 0x55), 1.0f);
   graphics.DrawPath(&border, &border_path);
 
   FontFamily yahei(L"Microsoft YaHei UI");
@@ -291,7 +318,7 @@ void TriangleMenu::Draw(Gdiplus::Graphics& graphics, int width, int height) {
                                   theme.accent, pressed ? 0x55 : 0x33);
     }
     const Item& item = m_items[i];
-    COLORREF text_color = item.enabled ? theme.key_text : theme.sub;
+    COLORREF text_color = item.enabled ? theme.key_text : theme.key_sub;
     SolidBrush text_brush(bamboo_popup::ToColor(text_color));
     RectF text_rect(static_cast<REAL>(row.left + text_padding),
                     static_cast<REAL>(row.top),
@@ -422,6 +449,13 @@ LRESULT TriangleMenu::HandleMessage(UINT message,
     case WM_TRIANGLE_DISMISS:
       Hide();
       return 0;
+    case WM_TIMER:
+      if (wparam == kThemeTimer) {
+        if (SyncTheme())
+          Paint();
+        return 0;
+      }
+      break;
     case WM_MOUSEACTIVATE:
       return MA_NOACTIVATE;
     case WM_ERASEBKGND:

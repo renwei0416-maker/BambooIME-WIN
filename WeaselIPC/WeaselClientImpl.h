@@ -10,9 +10,13 @@ class ClientImpl {
   ~ClientImpl();
 
   bool Connect(ServerLauncher const& launcher);
+  bool ConnectWithTimeout(DWORD timeout_ms, bool* pipe_busy = nullptr);
+  bool ServerAlive() const;
+  bool IsReady();
+  void AbortConnection();
   void Disconnect();
   void ShutdownServer();
-  void StartSession();
+  bool StartSession();
   void EndSession();
   void StartMaintenance();
   void EndMaintenance();
@@ -42,7 +46,7 @@ class ClientImpl {
   LRESULT _SendMessage(WEASEL_IPC_COMMAND Msg, DWORD wParam, DWORD lParam);
 
   bool _Connected() const { return channel.Connected(); }
-  bool _Active() const { return channel.Connected() && session_id != 0; }
+  bool _Active() const { return channel.ServerAlive() && session_id != 0; }
 
  private:
   UINT session_id;

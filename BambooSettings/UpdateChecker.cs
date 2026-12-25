@@ -9,7 +9,7 @@ namespace BambooIME
 {
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "0.0.1";
+        public const string CurrentVersion = "0.0.2";
         public const string ReleasesPage = "https://github.com/renwei0416-maker/BambooIME/releases";
         public const string AndroidPage = "https://github.com/renwei0416-maker/BambooIME";
 

@@ -28,6 +28,9 @@ namespace BambooIME
                 case 14: return "输入回退";
                 case 15: return "AI 助手";
                 case 16: return "快捷动作";
+                case 17: return "手写板";
+                case 18: return "剪贴板";
+                case 19: return "截图";
                 default: return "更新与关于";
             }
         }
@@ -47,11 +50,14 @@ namespace BambooIME
                 case 9: return "把 Rime 词库加入方案的主词库；只追加 import_tables，可逐个移除。";
                 case 10: return "备份、恢复、导入导出用户词典，并通过 WebDAV 在多台设备之间同步。";
                 case 11: return "按需选择悬浮状态条上显示的按钮与指示器。";
-                case 12: return "语音输入、输入回退、AI 助手、快捷动作等新能力，都在这里陪你慢慢长大。";
+                case 12: return "语音输入、输入回退、AI 助手、快捷动作、手写板等新能力，都在这里陪你慢慢长大。";
                 case 13: return "用声音代替打字：离线 Sherpa 模型，可自选全局热键与状态条入口。";
                 case 14: return "打个触发码，把刚上屏的文字删掉重来；候选与语音上屏都会记入回退账本。";
                 case 15: return "选一段文字或直接按组合键，让 AI 翻译、润色、扩写或回复，结果写回光标处。";
                 case 16: return "在拼写中键入触发码，直接发送常用按键：撤销、复制、删行、移动光标、搜索与 AI 模式。";
+                case 17: return "托盘小三角唤出、左键书写、离线 ONNX 识别：只保留识别停顿、候选数量、显示拼音与画笔粗细四项。";
+                case 18: return "托盘小三角唤出剪贴板历史：记录开关、历史上限、敏感内容隐藏、敏感关键词、单行粘贴与自动识别。";
+                case 19: return "框选屏幕区域，复制到剪贴板或保存为 PNG：默认动作、保存位置与快捷键。";
                 default: return "从 BambooIME 自有发布源获取新版本。";
             }
         }
@@ -76,6 +82,9 @@ namespace BambooIME
                 case 14: return new RevertPage(form);
                 case 15: return new AiPage(form);
                 case 16: return new ActionsPage(form);
+                case 17: return new HandwritingPage(form);
+                case 18: return new ClipboardPage(form);
+                case 19: return new ScreenshotPage(form);
                 default: return new UpdatesPage(form);
             }
         }

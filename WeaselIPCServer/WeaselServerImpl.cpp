@@ -30,10 +30,11 @@ using namespace weasel;
 extern CAppModule _Module;
 
 ServerImpl::ServerImpl()
-    : m_pRequestHandler(NULL),
+    : channel(std::make_unique<PipeServer>(GetPipeName(), sa.get_attr(),
+                                           WEASEL_IPC_CHANNEL_BUFFER_SIZE)),
+      m_pRequestHandler(NULL),
       m_darkMode(IsUserDarkMode()),
-      channel(std::make_unique<PipeServer>(GetPipeName(), sa.get_attr(),
-                                           WEASEL_IPC_CHANNEL_BUFFER_SIZE)) {
+      m_ready(false) {
   m_hUser32Module = GetModuleHandle(_T("user32.dll"));
 }
 
@@ -102,6 +103,7 @@ LRESULT ServerImpl::OnEndSystemSession(UINT uMsg,
                                        WPARAM wParam,
                                        LPARAM lParam,
                                        BOOL& bHandled) {
+  m_ready.store(false, std::memory_order_release);
   if (m_pRequestHandler) {
     m_pRequestHandler->Finalize();
     m_pRequestHandler = nullptr;
@@ -186,6 +188,13 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
 HWND ServerImpl::Start() {
   std::wstring instanceName = L"BambooIME-Instance-";
   instanceName += getUsername();
+  const std::wstring test_marker = L"\\BambooIME-Test-";
+  const std::wstring test_pipe = GetPipeName();
+  const size_t test_marker_pos = test_pipe.find(test_marker);
+  if (test_marker_pos != std::wstring::npos) {
+    instanceName += L"-Test-";
+    instanceName += test_pipe.substr(test_marker_pos + test_marker.size());
+  }
   HANDLE hMutexOneInstance = ::CreateMutex(NULL, FALSE, instanceName.c_str());
   bool areYouOK = (::GetLastError() == ERROR_ALREADY_EXISTS ||
                    ::GetLastError() == ERROR_ACCESS_DENIED);
@@ -205,6 +214,7 @@ HWND ServerImpl::Start() {
 int ServerImpl::Stop() {
   // DO NOT exit process or finalize here
   // Let WeaselServer handle this
+  m_ready.store(false, std::memory_order_release);
   PostMessage(WM_QUIT);
   return 0;
 }
@@ -236,6 +246,12 @@ DWORD ServerImpl::OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam) {
   if (!m_pRequestHandler)
     return 0;
   return m_pRequestHandler->FindSession(lParam);
+}
+
+DWORD ServerImpl::OnServerReady(WEASEL_IPC_COMMAND uMsg,
+                                DWORD wParam,
+                                DWORD lParam) {
+  return m_ready.load(std::memory_order_acquire) ? 1 : 0;
 }
 
 DWORD ServerImpl::OnStartSession(WEASEL_IPC_COMMAND uMsg,
@@ -478,6 +494,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
 
   MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
   PIPE_MSG_HANDLE(WEASEL_IPC_ECHO, OnEcho)
+  PIPE_MSG_HANDLE(WEASEL_IPC_SERVER_READY, OnServerReady)
   PIPE_MSG_HANDLE(WEASEL_IPC_START_SESSION, OnStartSession)
   PIPE_MSG_HANDLE(WEASEL_IPC_END_SESSION, OnEndSession)
   PIPE_MSG_HANDLE(WEASEL_IPC_PROCESS_KEY_EVENT, OnKeyEvent)
@@ -561,6 +578,10 @@ int Server::Stop() {
 
 int Server::Run() {
   return m_pImpl->Run();
+}
+
+void Server::SetReady(bool ready) {
+  m_pImpl->SetReady(ready);
 }
 
 void Server::SetRequestHandler(RequestHandler* pHandler) {

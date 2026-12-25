@@ -62,6 +62,8 @@ class TriangleMenu {
  private:
   static const UINT WM_TRIANGLE_DISMISS = WM_APP + 0x53D;
   static const UINT WM_TRIANGLE_REFRESH = WM_APP + 0x53E;
+  static const UINT_PTR kThemeTimer = 1;
+  static const UINT kThemePollMs = 200;
 
   static LRESULT CALLBACK WindowProc(HWND hwnd,
                                      UINT message,
@@ -70,6 +72,9 @@ class TriangleMenu {
   LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
   void Draw(Gdiplus::Graphics& graphics, int width, int height);
   bool Paint();
+  // Re-resolves the colour mode and palette signature; true when either
+  // changed since the previous call.
+  bool SyncTheme();
   void UpdateLayout();
   int ItemAt(POINT client_point) const;
   void InstallHooks();
@@ -88,6 +93,9 @@ class TriangleMenu {
   int m_hover = -1;
   int m_pressed = -1;
   bool m_tracking_mouse = false;
+  // Last colour mode and palette signature observed by the theme poll timer.
+  bool m_follow_theme = false;
+  unsigned long long m_theme_signature = 0;
 
   static TriangleMenu* s_hook_owner;
   static HHOOK s_mouse_hook;

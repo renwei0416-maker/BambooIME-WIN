@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -250,13 +250,13 @@ namespace BambooIME
     /// </summary>
     public class Sidebar : Control
     {
-        public readonly string[] Items = { "概览", "方案管理", "输入配置向导", "主题", "候选样式", "万象设置", "数据与迁移", "更新与关于", "方案工具", "词库导入", "用户词管理", "状态条指示器", "扩展功能", "语音输入", "输入回退", "AI 助手", "快捷动作" };
+        public readonly string[] Items = { "概览", "方案管理", "输入配置向导", "主题", "候选样式", "万象设置", "数据与迁移", "更新与关于", "方案工具", "词库导入", "用户词管理", "状态条指示器", "扩展功能", "语音输入", "输入回退", "AI 助手", "快捷动作", "手写板", "剪贴板", "截图" };
         // Segoe MDL2 Assets：主页、列表、键盘、调色板、候选卡片、分支设置、数据库、同步、下载。
         // 每一项都必须有对应图标：数量少于 Items 会在 OnPaint 抛 IndexOutOfRangeException，整个侧栏画不出来。
-        private static readonly string[] Glyphs = { "\uE80F", "\uE8FD", "\uE765", "\uE790", "\uE8A9", "\uE713", "\uE8F1", "\uE895", "\uE896", "\uE8A5", "\uE77B", "\uE8AB", "\uE71D", "\uE720", "\uE7A7", "\uE99A", "\uE945" };
+        private static readonly string[] Glyphs = { "\uE80F", "\uE8FD", "\uE765", "\uE790", "\uE8A9", "\uE713", "\uE8F1", "\uE895", "\uE896", "\uE8A5", "\uE77B", "\uE8AB", "\uE71D", "\uE720", "\uE7A7", "\uE99A", "\uE945", "\uE70F", "\uE77F", "\uE722" };
         private static readonly string[] GroupTitles = { "工作台", "配置与外观", "数据与维护", "扩展功能" };
-        // 词库导入（9）与用户词管理（10）是“数据与迁移”下的二级项；语音输入（13）是“扩展功能”下的二级项。
-        private static readonly int[][] GroupItems = { new[] { 0, 1, 8 }, new[] { 2, 3, 4, 5, 11 }, new[] { 6, 9, 10, 7 }, new[] { 12, 13, 14, 15, 16 } };
+        // 词库导入（9）与用户词管理（10）是“数据与迁移”下的二级项；语音输入（13）、输入回退（14）、AI 助手（15）、快捷动作（16）、手写板（17）、剪贴板（18）、截图（19）是“扩展功能”下的二级项。
+        private static readonly int[][] GroupItems = { new[] { 0, 1, 8 }, new[] { 2, 3, 4, 5, 11 }, new[] { 6, 9, 10, 7 }, new[] { 12, 13, 14, 15, 16, 17, 18, 19 } };
         private readonly Dictionary<int, Rectangle> _rows = new Dictionary<int, Rectangle>();
         private int _selected;
         private int _hover = -1;
@@ -274,11 +274,22 @@ namespace BambooIME
         public void SetSelected(int index) { _selected = index; EnsureVisible(index); Invalidate(); }
 
         private bool Compact { get { return Height < 750; } }
-        private int RowHeight = 36;
-        private int RowStep = 40;
-        private int GroupTitleStep = 21;
-        private int GroupGap = 7;
-        private static bool IsChild(int index) { return index == 9 || index == 10 || index == 13 || index == 14 || index == 15 || index == 16; }
+        private int RowHeight = 44;
+        private int RowStep = 48;
+        private int RowHeightCompact = 38;
+        private int RowStepCompact = 42;
+        private int GroupBarHeight = 32;
+        private int GroupTitleStep = 40;
+        private int GroupGap = 8;
+        private int PillInset = 12;
+        private int RowIconWidth = 42;
+        private int RowTextOffset = 60;
+        private const float SidebarFontParent = 11f;
+        private const float SidebarFontChild = 10.5f;
+        private const float SidebarFontGroup = 11f;
+        private const float SidebarIconParent = 15.5f;
+        private const float SidebarIconChild = 14.5f;
+        private static bool IsChild(int index) { return index == 9 || index == 10 || index == 13 || index == 14 || index == 15 || index == 16 || index == 17 || index == 18 || index == 19; }
         // 导航区（可滚动部分）的上下边界：品牌区下方 98 起，底部版本信息上方 4px 止。
         private int NavTop { get { return 98; } }
         private int NavBottom { get { return Math.Max(NavTop, Height - 57 - 4); } }
@@ -292,10 +303,12 @@ namespace BambooIME
         private void ComputeMetrics()
         {
             bool compact = Compact;
-            RowHeight = compact ? 30 : 36;
-            RowStep = compact ? 32 : 40;
-            GroupTitleStep = compact ? 19 : 21;
-            GroupGap = compact ? 3 : 7;
+            RowHeight = compact ? RowHeightCompact : 44;
+            RowStep = compact ? RowStepCompact : 48;
+            GroupBarHeight = compact ? 30 : 32;
+            GroupTitleStep = GroupBarHeight + (compact ? 6 : 8);
+            GroupGap = compact ? 4 : 8;
+            PillInset = compact ? 10 : 12;
             int sum = 0;
             for (int g = 0; g < GroupItems.Length; g++)
             {
@@ -344,7 +357,7 @@ namespace BambooIME
             return true;
         }
 
-        /// <summary>让当前选中项始终处在可见的导航区内（打开页 15/16 时自动滚到对应位置）。</summary>
+        /// <summary>让当前选中项始终处在可见的导航区内（打开页 13–19 时自动滚到对应位置）。</summary>
         private void EnsureVisible(int index)
         {
             if (Height <= 0) return;
@@ -369,7 +382,7 @@ namespace BambooIME
             _dark = (palette.Bg.R + palette.Bg.G + palette.Bg.B) < 360;
             DoubleBuffered = true;
             Dock = DockStyle.Left;
-            Width = 248;
+            Width = 264;
             BackColor = palette.Sidebar;
             Font = new Font("Microsoft YaHei UI", 10f);
             Cursor = Cursors.Default;
@@ -563,10 +576,17 @@ namespace BambooIME
             int y = 106 - _scrollY;
             for (int gi = 0; gi < GroupItems.Length; gi++)
             {
-                using (Font gf = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold))
-                using (SolidBrush gb = new SolidBrush(UiKit.Blend(muted, top, _dark ? 0.12 : 0.08)))
+                // 分组标题：与顶级条目同字号，并加一条圆角底色带，便于快速分区定位。
+                Color barFill = UiKit.Blend(top, accent, _dark ? 0.16 : 0.12);
+                Color barLine = UiKit.Blend(barFill, accent, _dark ? 0.28 : 0.22);
+                Rectangle bar = new Rectangle(14, y, Width - 28, GroupBarHeight);
+                UiKit.FillRound(g, barFill, bar, 8);
+                UiKit.DrawRound(g, barLine, bar, 8, 1f);
+                using (Font gf = new Font("Microsoft YaHei UI", SidebarFontGroup, FontStyle.Bold))
+                using (SolidBrush gb = new SolidBrush(UiKit.Blend(muted, ink, _dark ? 0.45 : 0.55)))
+                using (StringFormat gs = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                 {
-                    g.DrawString(GroupTitles[gi], gf, gb, 24, y);
+                    g.DrawString(GroupTitles[gi], gf, gb, new RectangleF(bar.X + 10, bar.Y - 1, bar.Width - 20, bar.Height), gs);
                 }
                 y += GroupTitleStep;
                 foreach (int i in GroupItems[gi])
@@ -624,23 +644,23 @@ namespace BambooIME
             {
                 UiKit.FillRound(g, UiKit.Blend(sidebar, accent, _dark ? 0.25 : 0.17), rr, 10);
                 using (Pen border = new Pen(Color.FromArgb(_dark ? 90 : 66, accent), 1f)) UiKit.DrawRound(g, border.Color, new Rectangle(rr.X + 1, rr.Y + 1, rr.Width - 2, rr.Height - 2), 9, 1f);
-                Rectangle pill = new Rectangle(rr.X, rr.Y + 10, 3, rr.Height - 20);
+                Rectangle pill = new Rectangle(rr.X, rr.Y + PillInset, 3, rr.Height - PillInset * 2);
                 UiKit.FillRound(g, accent, pill, 2);
             }
             else if (hover) UiKit.FillRound(g, UiKit.Blend(sidebar, ink, _dark ? 0.08 : 0.06), rr, 10);
 
             Color iconColor = selected ? accent : UiKit.Blend(muted, ink, hover ? 0.45 : 0.12);
-            using (Font iconFont = new Font("Segoe MDL2 Assets", child ? (Compact ? 10.2f : 10.8f) : 11.8f))
+            using (Font iconFont = new Font("Segoe MDL2 Assets", child ? SidebarIconChild : SidebarIconParent))
             using (SolidBrush ib = new SolidBrush(iconColor))
             using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
-                Rectangle ir = new Rectangle(rr.X + 9, rr.Y, 34, rr.Height);
+                Rectangle ir = new Rectangle(rr.X + 9, rr.Y, RowIconWidth, rr.Height);
                 g.DrawString(Glyphs[index], iconFont, ib, ir, sf);
             }
-            using (Font tf = new Font("Microsoft YaHei UI", child ? (Compact ? 8.9f : 9.2f) : (Compact ? 9.2f : 9.6f), selected ? FontStyle.Bold : FontStyle.Regular))
+            using (Font tf = new Font("Microsoft YaHei UI", child ? SidebarFontChild : SidebarFontParent, selected ? FontStyle.Bold : FontStyle.Regular))
             using (SolidBrush tb = new SolidBrush(selected ? ink : UiKit.Blend(muted, ink, 0.72)))
             using (StringFormat sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(Items[index], tf, tb, new RectangleF(rr.X + 52, rr.Y - 1, rr.Width - 74, rr.Height), sf);
+                g.DrawString(Items[index], tf, tb, new RectangleF(rr.X + RowTextOffset, rr.Y - 1, rr.Width - RowTextOffset - 22, rr.Height), sf);
             if (selected)
                 using (SolidBrush dot = new SolidBrush(accent)) g.FillEllipse(dot, rr.Right - 19, rr.Y + rr.Height / 2 - 3, 6, 6);
         }
@@ -651,7 +671,7 @@ namespace BambooIME
             using (Pen line = new Pen(UiKit.Blend(_palette.Sidebar, accent, _dark ? 0.2 : 0.14), 1f)) g.DrawLine(line, 22, y, Width - 22, y);
             using (SolidBrush dot = new SolidBrush(Color.FromArgb(_dark ? 200 : 160, accent))) g.FillEllipse(dot, 24, y + 20, 7, 7);
             using (Font f = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold))
-            using (SolidBrush b = new SolidBrush(UiKit.Blend(muted, _palette.Text, 0.35))) g.DrawString("BambooIME  0.0.1", f, b, 38, y + 13);
+            using (SolidBrush b = new SolidBrush(UiKit.Blend(muted, _palette.Text, 0.35))) g.DrawString("BambooIME  0.0.2", f, b, 38, y + 13);
             using (Font f2 = new Font("Microsoft YaHei UI", 7.8f))
             using (SolidBrush b2 = new SolidBrush(muted)) g.DrawString("Windows 原生输入体验", f2, b2, 38, y + 31);
         }

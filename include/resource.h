@@ -34,6 +34,7 @@
 #define ID_WEASELTRAY_SETTINGS_PAGE_CANDIDATE 40021
 #define ID_WEASELTRAY_ABOUT             40022
 #define ID_WEASELTRAY_VOICE             40023
+#define ID_WEASELTRAY_SCREENSHOT        40024
 
 // Next default values for new objects
 //

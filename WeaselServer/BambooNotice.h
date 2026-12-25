@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <windows.h>
 #include <string>
 
@@ -19,6 +19,8 @@ class BambooNotice {
   void Destroy();
   // 线程安全：请求显示一条提示。
   void Show(const std::wstring& text);
+  // 线程安全：立即收起当前提示（截图前调用，避免提示气泡入镜）。
+  void Hide();
 
  private:
   static LRESULT CALLBACK _WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -27,6 +29,7 @@ class BambooNotice {
   void _HideNow();
 
   static const UINT WM_BAMBOO_NOTICE_SHOW = WM_APP + 77;
+  static const UINT WM_BAMBOO_NOTICE_HIDE = WM_APP + 78;
   static const UINT_PTR kHideTimerId = 1;
   static const UINT kShowMilliseconds = 1800;
 

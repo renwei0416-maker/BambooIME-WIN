@@ -37,9 +37,96 @@ namespace BambooIME
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool WritePrivateProfileString(string section, string key, string value, string file);
 
+        private const string ConfigSection = "statusbar";
+        private const string ConfigFileName = "bamboo-statusbar.ini";
+
+        private static string ProfileDirectory
+        {
+            get
+            {
+                string profile = DataStore.GetActiveProfile(DataStore.LoadState());
+                return Path.Combine(DataStore.Root, DataStore.SanitizeId(profile));
+            }
+        }
+
         public static string ConfigPath
         {
-            get { return Path.Combine(DataStore.Root, "bamboo-statusbar.ini"); }
+            get { return Path.Combine(ProfileDirectory, ConfigFileName); }
+        }
+
+        private static string LegacyConfigPath
+        {
+            get { return Path.Combine(DataStore.Root, ConfigFileName); }
+        }
+
+        // The two profiles share a file name, so do not use the Win32 profile
+        // read cache while comparing them: it can return the other file's keys.
+        // Writes still go through WritePrivateProfileString for compatibility.
+        private static string ReadIniValue(string path, string key)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                byte[] bytes = File.ReadAllBytes(path);
+                string text;
+                if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+                    text = Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+                else if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+                    text = Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+                else if (bytes.Length >= 2 && bytes[0] == 0 && bytes[1] != 0)
+                    text = Encoding.BigEndianUnicode.GetString(bytes);
+                else if (bytes.Length >= 2 && bytes[0] != 0 && bytes[1] == 0)
+                    text = Encoding.Unicode.GetString(bytes);
+                else
+                    text = Encoding.UTF8.GetString(bytes);
+                if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+                bool inSection = false;
+                foreach (string rawLine in text.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string line = rawLine.Trim();
+                    if (line.StartsWith("[") && line.EndsWith("]"))
+                    {
+                        inSection = string.Equals(line.Substring(1, line.Length - 2).Trim(), ConfigSection, StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+                    if (!inSection) continue;
+                    int equals = line.IndexOf('=');
+                    if (equals > 0 &&
+                        string.Equals(line.Substring(0, equals).Trim(), key, StringComparison.OrdinalIgnoreCase))
+                        return line.Substring(equals + 1).Trim();
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static void MigrateLegacySettings()
+        {
+            try
+            {
+                string path = ConfigPath;
+                string legacy = LegacyConfigPath;
+                if (string.Equals(path, legacy, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(legacy))
+                    return;
+                string folder = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+                if (!File.Exists(path))
+                {
+                    File.Copy(legacy, path, false);
+                    WritePrivateProfileString(null, null, null, path);
+                    return;
+                }
+                foreach (string key in new string[] { "hidden", ColorModeKey })
+                {
+                    if (ReadIniValue(path, key) != null) continue;
+                    string value = ReadIniValue(legacy, key);
+                    if (value == null) continue;
+                    WritePrivateProfileString(ConfigSection, key, value, path);
+                }
+                WritePrivateProfileString(null, null, null, path);
+            }
+            catch { }
         }
 
         public static List<string> LoadHidden()
@@ -47,10 +134,11 @@ namespace BambooIME
             List<string> hidden = new List<string>();
             try
             {
+                MigrateLegacySettings();
                 string path = ConfigPath;
                 if (!File.Exists(path)) return hidden;
                 StringBuilder buffer = new StringBuilder(2048);
-                GetPrivateProfileString("statusbar", "hidden", "", buffer, (uint)buffer.Capacity, path);
+                GetPrivateProfileString(ConfigSection, "hidden", "", buffer, (uint)buffer.Capacity, path);
                 string[] parts = buffer.ToString().Split(new char[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (string part in parts)
                 {
@@ -79,6 +167,7 @@ namespace BambooIME
             error = "";
             try
             {
+                MigrateLegacySettings();
                 string path = ConfigPath;
                 string folder = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
@@ -102,7 +191,7 @@ namespace BambooIME
                 ordered.AddRange(extras);
 
                 string value = string.Join(",", ordered.ToArray());
-                if (!WritePrivateProfileString("statusbar", "hidden", value, path))
+                if (!WritePrivateProfileString(ConfigSection, "hidden", value, path))
                 {
                     error = "无法写入 " + path + "（Win32 错误 " + Marshal.GetLastWin32Error() + "）。";
                     return false;
@@ -116,6 +205,62 @@ namespace BambooIME
                 return false;
             }
         }
+
+        // Palette source shared with WeaselServer\StatusBarTheme.h.  An absent
+        // or unknown value keeps the historical fixed dark appearance.
+        public const string ColorModeKey = "color_mode";
+        public const string ColorModeDefault = "default";
+        public const string ColorModeFollowTheme = "follow_theme";
+
+        public static string LoadColorMode()
+        {
+            try
+            {
+                MigrateLegacySettings();
+                string path = ConfigPath;
+                if (!File.Exists(path)) return ColorModeDefault;
+                StringBuilder buffer = new StringBuilder(64);
+                GetPrivateProfileString(ConfigSection, ColorModeKey, "", buffer, (uint)buffer.Capacity, path);
+                string value = buffer.ToString().Trim().ToLowerInvariant();
+                if (value == ColorModeFollowTheme || value == "follow-theme" || value == "follow" || value == "theme")
+                    return ColorModeFollowTheme;
+                return ColorModeDefault;
+            }
+            catch { return ColorModeDefault; }
+        }
+
+        public static bool SaveColorMode(string colorMode, out string error)
+        {
+            error = "";
+            try
+            {
+                MigrateLegacySettings();
+                string path = ConfigPath;
+                string folder = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+                string value = string.Equals((colorMode ?? "").Trim(), ColorModeFollowTheme, StringComparison.OrdinalIgnoreCase)
+                    ? ColorModeFollowTheme
+                    : ColorModeDefault;
+                if (!WritePrivateProfileString(ConfigSection, ColorModeKey, value, path))
+                {
+                    error = "无法写入 " + path + "（Win32 错误 " + Marshal.GetLastWin32Error() + "）。";
+                    return false;
+                }
+                WritePrivateProfileString(null, null, null, path);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public static bool SaveSettings(IEnumerable<string> hidden, string colorMode, out string error)
+        {
+            if (!SaveHidden(hidden, out error)) return false;
+            return SaveColorMode(colorMode, out error);
+        }
     }
 
     public class StatusBarPage : BambooPage
@@ -125,6 +270,46 @@ namespace BambooIME
             HeroPanel hero = new HeroPanel(P, "状态条指示器", "按需挑选输入法状态条上显示的按钮，保存后即时生效；拖动状态条可调整位置。");
             hero.Width = 700;
             Stack.Controls.Add(hero);
+
+            CardPanel colorCard = NewCard(262);
+            AddLabel(colorCard, "配色方式", 12f, true, P.Text, 24, 18);
+            AddWrap(colorCard, "选择状态条、三角菜单与符号面板的配色来源。保存后约 0.2 秒内更新；主题切换或保存后也会即时跟随。", 9.5f, false, P.Muted, 24, 50, 580);
+
+            RadioButton defaultMode = new RadioButton
+            {
+                Text = "默认样式",
+                AutoSize = true,
+                Location = new Point(24, 108),
+                Font = new Font("Microsoft YaHei UI", 10f),
+                ForeColor = P.Text,
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = false
+            };
+            defaultMode.AccessibleName = "配色方式：默认样式";
+            colorCard.Controls.Add(defaultMode);
+
+            RadioButton followMode = new RadioButton
+            {
+                Text = "跟随主题配色",
+                AutoSize = true,
+                Location = new Point(196, 108),
+                Font = new Font("Microsoft YaHei UI", 10f),
+                ForeColor = P.Text,
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = false
+            };
+            followMode.AccessibleName = "配色方式：跟随主题配色";
+            colorCard.Controls.Add(followMode);
+
+            if (StatusBarOptions.LoadColorMode() == StatusBarOptions.ColorModeFollowTheme)
+                followMode.Checked = true;
+            else
+                defaultMode.Checked = true;
+
+            AddWrap(colorCard, "默认样式：保持深色状态条，以及固定的深色符号面板与三角菜单外观。", 9f, false, P.Muted, 24, 146, 580);
+            AddWrap(colorCard, "跟随主题配色：状态条、展开的三角菜单与符号面板跟随当前实际生效的候选主题（包括明暗主题）；背景、文字与图标、高亮背景与高亮文字取自对应候选字段。透明或低对比主题会自动使用不透明背景并保证文字可读。", 9f, false, P.Muted, 24, 174, 580);
 
             CardPanel card = NewCard(420);
             AddLabel(card, "显示在状态条上的按钮", 12f, true, P.Text, 24, 18);
@@ -159,15 +344,15 @@ namespace BambooIME
             int actionsY = y + 14;
             Button save = new AccentButton(P, "保存设置");
             AddButton(card, save, 24, actionsY, 132);
-            save.Click += delegate { SaveBoxes(boxes); };
+            save.Click += delegate { SaveBoxes(boxes, followMode); };
             Button showAll = new GhostButton(P, "全部显示");
             AddButton(card, showAll, 170, actionsY, 120);
             showAll.Click += delegate
             {
                 foreach (KeyValuePair<CheckBox, string> item in boxes) item.Key.Checked = true;
-                SaveBoxes(boxes);
+                SaveBoxes(boxes, followMode);
             };
-            AddWrap(card, "设置保存在数据根目录的 bamboo-statusbar.ini；保存后状态条约 0.2 秒内更新。", 9f, false, P.Muted, 24, actionsY + 50, 580);
+            AddWrap(card, "设置保存在当前方案数据目录的 bamboo-statusbar.ini；保存后状态条约 0.2 秒内更新。", 9f, false, P.Muted, 24, actionsY + 50, 580);
             card.Height = actionsY + 96;
 
             CardPanel note = NewCard(150);
@@ -177,30 +362,33 @@ namespace BambooIME
             AutoFlowAll();
         }
 
-        /// <summary>「恢复本页默认」：清掉 bamboo-statusbar.ini 的 hidden 列表（全部按钮恢复显示）。</summary>
+        /// <summary>「恢复本页默认」：清掉 bamboo-statusbar.ini 的 hidden 列表（全部按钮恢复显示）并恢复默认配色方式。</summary>
         public override bool SupportsResetDefaults { get { return true; } }
 
         public override void ResetDefaults()
         {
             string error;
-            if (!StatusBarOptions.SaveHidden(new string[0], out error))
+            if (!StatusBarOptions.SaveSettings(new string[0], StatusBarOptions.ColorModeDefault, out error))
                 throw new InvalidOperationException(error);
         }
 
-        private void SaveBoxes(List<KeyValuePair<CheckBox, string>> boxes)
+        private void SaveBoxes(List<KeyValuePair<CheckBox, string>> boxes, RadioButton followMode)
         {
             List<string> hidden = new List<string>();
             foreach (KeyValuePair<CheckBox, string> item in boxes)
             {
                 if (!item.Key.Checked) hidden.Add(item.Value);
             }
+            string colorMode = (followMode != null && followMode.Checked)
+                ? StatusBarOptions.ColorModeFollowTheme
+                : StatusBarOptions.ColorModeDefault;
             string error;
-            if (!StatusBarOptions.SaveHidden(hidden, out error))
+            if (!StatusBarOptions.SaveSettings(hidden, colorMode, out error))
             {
                 Form.ShowError("保存失败", error);
                 return;
             }
-            Form.ShowInfo("已保存", "状态条指示器设置已保存，状态条将在约 0.2 秒内更新。");
+            Form.ShowInfo("已保存", "状态条指示器设置已保存，状态条、三角菜单与符号面板将在约 0.2 秒内更新。");
         }
     }
 }

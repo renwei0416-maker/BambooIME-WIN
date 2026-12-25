@@ -69,6 +69,10 @@ class WeaselStatusBar {
   void RequestRefresh();
   // Worker-thread safe: show/hide according to input-focus activation.
   void OnActivationChanged(bool active);
+  // n21: temporarily hide the bar while a screenshot is taken. Safe to call
+  // from the server message thread; the refresh is applied synchronously so
+  // the capture cannot pick up the bar.
+  void SetCaptureSuppressed(bool suppressed);
 
   // Button registry. Register/unregister on the thread that owns the window.
   void RegisterButton(StatusBarButton button);
@@ -139,6 +143,7 @@ class WeaselStatusBar {
   Snapshot m_pending;
   bool m_pending_active = false;
   std::atomic<HWND> m_hwnd{nullptr};
+  std::atomic<bool> m_capture_suppressed{false};
 
   std::vector<StatusBarButton> m_buttons;
   std::vector<RECT> m_slot_rects;
@@ -161,6 +166,10 @@ class WeaselStatusBar {
   int m_pressed_button = -1;
   std::vector<std::wstring> m_hidden;
   bool m_caps_on = false;
+  // Last colour mode and palette signature seen by the poll timer.  The
+  // palette itself is resolved from m_ui.style() whenever the bar draws.
+  bool m_follow_theme = false;
+  unsigned long long m_theme_signature = 0;
   bool m_dragging = false;
   bool m_tracking_mouse = false;
   POINT m_drag_down = {0, 0};

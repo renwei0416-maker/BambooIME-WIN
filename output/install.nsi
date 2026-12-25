@@ -11,7 +11,7 @@ Unicode true
 ; General
 
 !ifndef WEASEL_VERSION
-!define WEASEL_VERSION 0.0.1
+!define WEASEL_VERSION 0.0.2
 !endif
 
 !ifndef WEASEL_BUILD
@@ -215,6 +215,12 @@ Section "BambooIME"
   File "sherpa-onnx-c-api.dll"
   File "onnxruntime.dll"
   File "onnxruntime_providers_shared.dll"
+  File "ochwpro.onnx"
+  File "char_index.json"
+  File "hanzi_pinyin.tsv"
+  File "NOTICE-ochwpro.txt"
+  File "LICENSE-ONNXRUNTIME.txt"
+  File "ThirdPartyNotices-ONNXRUNTIME.txt"
   File "BambooPreview.dll"
   File "WeaselLanguageProfile.ps1"
   ; shared data files

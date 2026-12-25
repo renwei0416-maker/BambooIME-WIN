@@ -48,6 +48,25 @@ bool ClientImpl::Connect(ServerLauncher const& launcher) {
   return channel.Connect();
 }
 
+bool ClientImpl::ConnectWithTimeout(DWORD timeout_ms, bool* pipe_busy) {
+  return channel.Connect(timeout_ms, pipe_busy);
+}
+
+bool ClientImpl::ServerAlive() const {
+  return channel.ServerAlive();
+}
+
+bool ClientImpl::IsReady() {
+  if (!channel.ServerAlive())
+    return false;
+  return _SendMessage(WEASEL_IPC_SERVER_READY, 0, 0) != 0;
+}
+
+void ClientImpl::AbortConnection() {
+  session_id = 0;
+  channel.Disconnect();
+}
+
 void ClientImpl::Disconnect() {
   if (_Active())
     EndSession();
@@ -133,11 +152,15 @@ void ClientImpl::UpdateInputPosition(RECT const& rc) {
 }
 
 void ClientImpl::FocusIn() {
+  if (!_Active())
+    return;
   DWORD client_caps = 0; /* TODO */
   _SendMessage(WEASEL_IPC_FOCUS_IN, client_caps, session_id);
 }
 
 void ClientImpl::FocusOut() {
+  if (!_Active())
+    return;
   _SendMessage(WEASEL_IPC_FOCUS_OUT, 0, session_id);
 }
 
@@ -145,13 +168,14 @@ void ClientImpl::TrayCommand(UINT menuId) {
   _SendMessage(WEASEL_IPC_TRAY_COMMAND, menuId, session_id);
 }
 
-void ClientImpl::StartSession() {
+bool ClientImpl::StartSession() {
   if (_Active() && Echo())
-    return;
+    return true;
 
   _WriteClientInfo();
   UINT ret = _SendMessage(WEASEL_IPC_START_SESSION, 0, 0);
   session_id = ret;
+  return ret != 0;
 }
 
 void ClientImpl::EndSession() {
@@ -263,6 +287,22 @@ bool Client::Connect(ServerLauncher launcher) {
   return m_pImpl->Connect(launcher);
 }
 
+bool Client::ConnectWithTimeout(DWORD timeout_ms, bool* pipe_busy) {
+  return m_pImpl->ConnectWithTimeout(timeout_ms, pipe_busy);
+}
+
+bool Client::ServerAlive() const {
+  return m_pImpl->ServerAlive();
+}
+
+bool Client::IsReady() {
+  return m_pImpl->IsReady();
+}
+
+void Client::AbortConnection() {
+  m_pImpl->AbortConnection();
+}
+
 void Client::Disconnect() {
   m_pImpl->Disconnect();
 }
@@ -307,8 +347,8 @@ void Client::FocusOut() {
   m_pImpl->FocusOut();
 }
 
-void Client::StartSession() {
-  m_pImpl->StartSession();
+bool Client::StartSession() {
+  return m_pImpl->StartSession();
 }
 
 void Client::EndSession() {

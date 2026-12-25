@@ -21,6 +21,9 @@
     <ClCompile Include="WeaselServer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="BambooIpcSelfTest.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="WeaselService.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -46,6 +49,30 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SymbolPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="HandwritingEngine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="HandwritingPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ClipboardStore.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ClipboardPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ClipboardSearchHost.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ClipboardImageCodec.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ScreenshotCapture.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ScreenshotOverlay.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -80,6 +107,9 @@
     <ClInclude Include="SymbolTheme.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="StatusBarTheme.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SymbolUsage.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -89,7 +119,34 @@
     <ClInclude Include="SymbolPanel.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="HandwritingEngine.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="HandwritingPanel.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ClipboardStore.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ClipboardPanel.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ClipboardSearchHost.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ClipboardImageCodec.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ScreenshotCapture.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ScreenshotOverlay.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SymbolPagesData.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="BambooIpcSelfTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

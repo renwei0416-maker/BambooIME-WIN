@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "StatusBar.h"
+#include "StatusBarTheme.h"
 
 #include <WeaselUtility.h>
 #include <BambooMenu.h>
@@ -20,19 +21,8 @@ namespace weasel {
 namespace {
 
 const wchar_t kStatusBarClass[] = L"BambooIMEStatusBar";
-const COLORREF kBarBackground = RGB(35, 35, 39);
-const COLORREF kBarBorder = RGB(72, 72, 79);
-const COLORREF kButtonHover = RGB(58, 58, 64);
-const COLORREF kButtonPressed = RGB(75, 75, 82);
-// Tender green for active/selected buttons (was wine red).  Hover and pressed
-// variants stay in the same family so a pressed active button never flashes
-// back to grey.
-const COLORREF kButtonActive = RGB(76, 175, 80);
-const COLORREF kButtonActiveHover = RGB(102, 187, 106);
-const COLORREF kButtonActivePressed = RGB(56, 142, 60);
-const COLORREF kTextNormal = RGB(232, 232, 236);
-const COLORREF kTextActive = RGB(255, 255, 255);
-const COLORREF kTextDisabled = RGB(126, 126, 134);
+// Bar and button colours live in bamboo_statusbar_theme (StatusBarTheme.h);
+// the default palette keeps the fixed n16q values.
 const UINT_PTR kStatusPollTimer = 1;
 const UINT kStatusPollMs = 200;
 
@@ -443,6 +433,13 @@ BOOL WeaselStatusBar::Create(HWND owner) {
   m_hwnd.store(hwnd);
   m_hidden = LoadHiddenButtons(PositionFilePath());
   m_caps_on = CapsLockIsOn();
+  {
+    const bamboo_statusbar_theme::ColorMode mode =
+        bamboo_statusbar_theme::LoadColorMode(PositionFilePath());
+    m_follow_theme = mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+    m_theme_signature = bamboo_statusbar_theme::PaletteSignature(
+        bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+  }
 
   UpdateLayout();
 
@@ -514,6 +511,13 @@ void WeaselStatusBar::OnActivationChanged(bool active) {
     PostMessageW(hwnd, WM_STATUS_REFRESH, 0, 0);
 }
 
+void WeaselStatusBar::SetCaptureSuppressed(bool suppressed) {
+  m_capture_suppressed.store(suppressed);
+  HWND hwnd = m_hwnd.load();
+  if (hwnd)
+    SendMessageW(hwnd, WM_STATUS_REFRESH, 0, 0);
+}
+
 void WeaselStatusBar::ApplyRefresh() {
   Snapshot snapshot;
   bool active = false;
@@ -530,8 +534,21 @@ void WeaselStatusBar::ApplyRefresh() {
   const bool hidden_changed = hidden != m_hidden;
   if (hidden_changed)
     m_hidden = std::move(hidden);
-  const bool changed = hidden_changed || !m_last_valid || !snapshot.valid ||
-                       !(snapshot.status == m_last_status);
+  // The settings page saves the hidden button list and the colour mode in the
+  // same file; resolve both here so one refresh updates visibility and colours.
+  const bamboo_statusbar_theme::ColorMode mode =
+      bamboo_statusbar_theme::LoadColorMode(PositionFilePath());
+  const bool follow = mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+  const unsigned long long signature = bamboo_statusbar_theme::PaletteSignature(
+      bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+  const bool palette_changed =
+      follow != m_follow_theme || signature != m_theme_signature;
+  if (palette_changed) {
+    m_follow_theme = follow;
+    m_theme_signature = signature;
+  }
+  const bool changed = hidden_changed || palette_changed || !m_last_valid ||
+                       !snapshot.valid || !(snapshot.status == m_last_status);
   if (snapshot.valid) {
     m_last_status = snapshot.status;
     m_last_valid = true;
@@ -541,7 +558,7 @@ void WeaselStatusBar::ApplyRefresh() {
     UpdateLayout();
 
   const bool show = active && m_last_valid && !m_last_status.disabled &&
-                    !m_slot_rects.empty();
+                    !m_slot_rects.empty() && !m_capture_suppressed.load();
   if (show) {
     if (!IsWindowVisible(hwnd)) {
       ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -733,6 +750,13 @@ void WeaselStatusBar::EnsureMouseLeaveTracking() {
 
 void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
   using namespace Gdiplus;
+  // Resolve from the effective runtime style on every paint so theme switches
+  // and colour mode changes are reflected without extra wiring.
+  const bamboo_statusbar_theme::Palette palette =
+      bamboo_statusbar_theme::ResolvePalette(
+          m_ui.style(),
+          m_follow_theme ? bamboo_statusbar_theme::ColorMode::FollowTheme
+                         : bamboo_statusbar_theme::ColorMode::Default);
   // Transparent canvas: the rounded bar and small rounded highlights are
   // alpha-antialiased into this surface, so no hard 1-bit region is needed.
   graphics.Clear(Color(0, 0, 0, 0));
@@ -745,7 +769,7 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
                RectF(0.0f, 0.0f, static_cast<REAL>(width),
                      static_cast<REAL>(height)),
                height * 0.5f);
-  SolidBrush background(ToColor(kBarBackground));
+  SolidBrush background(ToColor(palette.background));
   graphics.FillPath(&background, &bar_path);
 
   GraphicsPath border_path;
@@ -753,7 +777,7 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
                RectF(0.5f, 0.5f, static_cast<REAL>(width) - 1.0f,
                      static_cast<REAL>(height) - 1.0f),
                (height - 1.0f) * 0.5f);
-  Pen border_pen(ToColor(kBarBorder), 1.0f);
+  Pen border_pen(ToColor(palette.border), 1.0f);
   graphics.DrawPath(&border_pen, &border_path);
 
   FontFamily yahei(L"Microsoft YaHei UI");
@@ -786,13 +810,13 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
     const bool pressed = static_cast<int>(button_index) == m_pressed_button;
 
     if (active || hovered || pressed) {
-      COLORREF fill = kButtonHover;
+      COLORREF fill = palette.hover;
       if (active) {
-        fill = hovered ? kButtonActiveHover : kButtonActive;
+        fill = hovered ? palette.active_hover : palette.active;
         if (pressed)
-          fill = kButtonActivePressed;
+          fill = palette.active_pressed;
       } else if (pressed) {
-        fill = kButtonPressed;
+        fill = palette.pressed;
       }
       RECT pill = rect;
       pill.left += inset_x;
@@ -806,11 +830,11 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
       }
     }
 
-    COLORREF foreground = kTextNormal;
+    COLORREF foreground = palette.text;
     if (!enabled)
-      foreground = kTextDisabled;
+      foreground = palette.text_disabled;
     else if (active)
-      foreground = kTextActive;
+      foreground = palette.text_active;
 
     if (button.icon == StatusBarIcon::Gear) {
       DrawGear(graphics, rect, foreground);
@@ -975,6 +999,23 @@ LRESULT WeaselStatusBar::HandleMessage(UINT message,
           m_caps_on = caps;
           dirty = true;
         }
+        {
+          // Poll the colour mode and the resolved palette signature.  In
+          // follow mode a theme switch or a status bar settings save repaints
+          // the bar; in default mode the palette stays fixed.
+          const bamboo_statusbar_theme::ColorMode mode =
+              bamboo_statusbar_theme::LoadColorMode(PositionFilePath());
+          const bool follow =
+              mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+          const unsigned long long signature =
+              bamboo_statusbar_theme::PaletteSignature(
+                  bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+          if (follow != m_follow_theme || signature != m_theme_signature) {
+            m_follow_theme = follow;
+            m_theme_signature = signature;
+            dirty = true;
+          }
+        }
         const std::vector<std::wstring> hidden =
             LoadHiddenButtons(PositionFilePath());
         if (hidden != m_hidden) {
@@ -997,7 +1038,13 @@ LRESULT WeaselStatusBar::HandleMessage(UINT message,
         if (wparam & PRF_ERASEBKGND) {
           RECT rect = {0};
           GetClientRect(hwnd, &rect);
-          HBRUSH brush = CreateSolidBrush(kBarBackground);
+          const bamboo_statusbar_theme::Palette palette =
+              bamboo_statusbar_theme::ResolvePalette(
+                  m_ui.style(),
+                  m_follow_theme
+                      ? bamboo_statusbar_theme::ColorMode::FollowTheme
+                      : bamboo_statusbar_theme::ColorMode::Default);
+          HBRUSH brush = CreateSolidBrush(palette.background);
           FillRect(dc, &rect, brush);
           DeleteObject(brush);
         }
@@ -1203,6 +1250,24 @@ int WeaselStatusBar::RunDemo() {
 }
 
 int WeaselStatusBar::RunSelfTest() {
+  // This command temporarily edits color_mode/hidden in the status-bar ini and
+  // lets the poll timer repaint.  Never run those writes against a real user
+  // profile: callers must opt into an isolated data root first.
+  wchar_t isolated_root[2] = {0};
+  if (GetEnvironmentVariableW(L"BAMBOOIME_ROOT", isolated_root,
+                              _countof(isolated_root)) == 0) {
+    const std::wstring log_path =
+        EnvString(L"BAMBOOIME_STATUSBAR_SELFTEST_LOG");
+    if (!log_path.empty()) {
+      std::ofstream out(log_path, std::ios::binary | std::ios::trunc);
+      if (out) {
+        out << "FAILED BAMBOOIME_ROOT is required; refusing to modify the real "
+               "user profile\nFAILED\n";
+      }
+    }
+    return 1;
+  }
+
   std::vector<std::string> lines;
   bool ok = true;
   auto check = [&](bool condition, const std::string& name) {
@@ -1210,6 +1275,19 @@ int WeaselStatusBar::RunSelfTest() {
       ok = false;
     lines.push_back(std::string(condition ? "PASS " : "FAIL ") + name);
   };
+
+  // The pixel assertions below describe the fixed dark palette.  Force the
+  // documented default mode for the deterministic run and restore the saved
+  // mode when the run finishes.
+  const std::wstring bar_config_path = bamboo_statusbar_theme::ConfigFilePath();
+  wchar_t saved_color_mode[64] = {0};
+  GetPrivateProfileStringW(
+      L"statusbar", L"color_mode", L"", saved_color_mode,
+      static_cast<DWORD>(_countof(saved_color_mode)), bar_config_path.c_str());
+  WritePrivateProfileStringW(L"statusbar", L"color_mode", L"default",
+                             bar_config_path.c_str());
+  WritePrivateProfileStringW(nullptr, nullptr, nullptr,
+                             bar_config_path.c_str());
 
   UI ui;
   WeaselStatusBar bar(ui);
@@ -1527,6 +1605,220 @@ int WeaselStatusBar::RunSelfTest() {
     PumpMessages();
     check(bar.m_slot_rects.size() == 6 && IsWindowVisible(bar.GetHwnd()),
           "restoring hidden config restores slots and visibility");
+  }
+
+  // ---- palette mode contract and live refresh -------------------------------
+  {
+    using namespace bamboo_statusbar_theme;
+    const Palette fixed = DefaultPalette();
+    check(fixed.background == RGB(35, 35, 39) &&
+              fixed.border == RGB(72, 72, 79) &&
+              fixed.hover == RGB(58, 58, 64) &&
+              fixed.pressed == RGB(75, 75, 82) &&
+              fixed.active == RGB(76, 175, 80) &&
+              fixed.active_hover == RGB(102, 187, 106) &&
+              fixed.active_pressed == RGB(56, 142, 60) &&
+              fixed.text == RGB(232, 232, 236) &&
+              fixed.text_active == RGB(255, 255, 255) &&
+              fixed.text_disabled == RGB(126, 126, 134) &&
+              fixed.popup.back == RGB(35, 35, 39) &&
+              fixed.popup.key_bg == RGB(47, 47, 53) &&
+              fixed.popup.text == RGB(255, 255, 255) &&
+              fixed.popup.key_text == RGB(255, 255, 255) &&
+              fixed.popup.sub == RGB(166, 166, 174) &&
+              fixed.popup.key_sub == RGB(166, 166, 174) &&
+              fixed.popup.accent == RGB(76, 175, 80),
+          "default palette equals the fixed n16q dark appearance");
+
+    UIStyle dark;
+    dark.back_color = 0xff1c1818;              // RGB(24, 24, 28)
+    dark.candidate_text_color = 0xfff0f0f0;    // RGB(240, 240, 240)
+    dark.candidate_back_color = 0xff303030;    // RGB(48, 48, 48)
+    dark.hilited_candidate_back_color = 0xff5080d0;  // RGB(208, 128, 80)
+    dark.hilited_candidate_text_color = 0xff102030;  // RGB(48, 32, 16)
+    dark.hilited_back_color = 0xff00ff00;
+    dark.hilited_text_color = 0xffff0000;
+    const Palette d = FollowThemePalette(dark);
+    check(d.background == RGB(24, 24, 28) && d.text == RGB(240, 240, 240) &&
+              d.active == RGB(208, 128, 80) &&
+              d.text_active == RGB(48, 32, 16) &&
+              d.popup.key_bg == RGB(48, 48, 48) &&
+              d.popup.back == d.background && d.popup.text == d.text,
+          "follow palette maps candidate background, text and highlight fields");
+    check(d.border != d.background && d.hover != d.background &&
+              d.pressed != d.hover && d.active_hover != d.active &&
+              d.active_pressed != d.active &&
+              Contrast(d.background, d.text) >= 4.5 &&
+              Contrast(d.hover, d.text) >= 4.5 &&
+              Contrast(d.pressed, d.text) >= 4.5 &&
+              Contrast(d.active, d.text_active) >= 4.5 &&
+              Contrast(d.active_hover, d.text_active) >= 4.5 &&
+              Contrast(d.active_pressed, d.text_active) >= 4.5 &&
+              Contrast(d.popup.key_bg, d.popup.key_text) >= 4.5 &&
+              Contrast(d.popup.back, d.popup.sub) >= 3.0 &&
+              Contrast(d.popup.key_bg, d.popup.key_sub) >= 3.0 &&
+              Contrast(d.popup.back, d.popup.accent) >= 4.5 &&
+              Contrast(d.popup.key_bg, d.popup.accent) >= 4.5,
+          "follow palette derives interaction states and keeps readable contrast");
+    const COLORREF light_state =
+        StateFill(RGB(255, 255, 255), RGB(0, 0, 0), 0.12, 4.5);
+    const COLORREF accent_fallback =
+        AccentOn(RGB(255, 255, 255), RGB(255, 255, 255), RGB(224, 224, 224),
+                 4.5);
+    check(light_state == RGB(224, 224, 224) &&
+              Contrast(RGB(255, 255, 255), accent_fallback) >= 4.5 &&
+              Contrast(RGB(224, 224, 224), accent_fallback) >= 4.5,
+          "derived state and accent fallbacks stay readable on their surfaces");
+    const COLORREF opposing_accent =
+        AccentOn(RGB(128, 128, 128), RGB(255, 255, 255), RGB(0, 0, 0), 4.5);
+    check(Contrast(RGB(255, 255, 255), opposing_accent) >= 4.5 &&
+              Contrast(RGB(0, 0, 0), opposing_accent) >= 4.5,
+          "accent fallback stays readable on opposing popup surfaces");
+    check(ResolvePalette(dark, ColorMode::Default) == fixed &&
+              FollowThemePalette(dark) == d &&
+              PaletteSignature(FollowThemePalette(dark)) ==
+                  PaletteSignature(d),
+          "default mode ignores the active theme and palette signature is stable");
+    check(LoadColorMode(std::wstring()) == ColorMode::Default &&
+              ParseColorMode(L"follow_theme") == ColorMode::FollowTheme &&
+              ParseColorMode(L" FOLLOW-THEME ") == ColorMode::FollowTheme &&
+              ParseColorMode(L"theme") == ColorMode::FollowTheme &&
+              ParseColorMode(L"default") == ColorMode::Default &&
+              ParseColorMode(L"") == ColorMode::Default &&
+              ParseColorMode(L"unknown") == ColorMode::Default,
+          "color_mode parser accepts follow_theme and defaults to the fixed style");
+
+    UIStyle light;
+    light.back_color = 0xfffafafa;            // RGB(250, 250, 250)
+    light.candidate_text_color = 0xff1c1c1c;  // RGB(28, 28, 28)
+    light.hilited_candidate_back_color = 0xffe8b0a0;  // RGB(160, 176, 232)
+    light.hilited_candidate_text_color = 0xff101010;  // RGB(16, 16, 16)
+    const Palette l = FollowThemePalette(light);
+    check(l.background == RGB(250, 250, 250) && l.text == RGB(28, 28, 28) &&
+              Luminance(l.background) > 0.8 && Luminance(l.text) < 0.05 &&
+              l.popup.key_bg != l.popup.back &&
+              Contrast(l.background, l.text) >= 4.5 &&
+              Contrast(l.active, l.text_active) >= 4.5 &&
+              Contrast(l.popup.back, l.popup.sub) >= 3.0 &&
+              Contrast(l.popup.key_bg, l.popup.key_sub) >= 3.0,
+          "follow palette supports light themes with derived surfaces");
+
+    UIStyle transparent;
+    transparent.back_color = 0x00ffffff;      // fully transparent background
+    transparent.text_color = 0xffffffff;      // opaque white candidates text
+    const Palette t = FollowThemePalette(transparent);
+    check(t.background == RGB(24, 24, 28) &&
+              t.background != RGB(255, 255, 255) &&
+              t.text == RGB(255, 255, 255) &&
+              Contrast(t.background, t.text) >= 4.5 &&
+              Contrast(t.popup.key_bg, t.popup.key_text) >= 4.5,
+          "transparent background falls back to an opaque readable surface");
+
+    UIStyle low;
+    low.back_color = 0xffffffff;              // white
+    low.candidate_text_color = 0x00f0f0f0;    // transparent text field
+    low.hilited_candidate_back_color = 0x00ffffff;
+    low.comment_text_color = 0x00ffffff;
+    const Palette w = FollowThemePalette(low);
+    check(w.background == RGB(255, 255, 255) && w.text == RGB(0, 0, 0) &&
+              Contrast(w.background, w.text) >= 4.5 &&
+              Contrast(w.active, w.text_active) >= 4.5 &&
+              Contrast(w.popup.back, w.popup.sub) >= 3.0 &&
+              Contrast(w.popup.key_bg, w.popup.key_sub) >= 3.0 &&
+              w.active != w.background,
+          "missing colours on a light theme fall back to readable dark text");
+
+    UIStyle weak;
+    weak.back_color = 0xffd2d2d2;              // RGB(210, 210, 210)
+    weak.candidate_text_color = 0xffc8c8c8;    // RGB(200, 200, 200)
+    weak.hilited_candidate_back_color = 0xffd0d0d0;
+    weak.hilited_candidate_text_color = 0xffd0d0d0;
+    const Palette p = FollowThemePalette(weak);
+    check(Contrast(p.background, p.text) >= 4.5 &&
+              Contrast(p.active, p.text_active) >= 4.5 &&
+              Contrast(p.active, p.background) >= 1.25,
+          "low-contrast opaque colours are corrected against the surface");
+
+    UIStyle split_surfaces;
+    split_surfaces.back_color = 0xff000000;            // opaque black
+    split_surfaces.candidate_back_color = 0xffffffff;  // opaque white
+    split_surfaces.candidate_text_color = 0xffffffff;  // opaque white
+    split_surfaces.comment_text_color = 0xffffffff;    // opaque white
+    const Palette split = FollowThemePalette(split_surfaces);
+    check(split.popup.key_bg == RGB(255, 255, 255) &&
+              Contrast(split.popup.back, split.popup.sub) >= 3.0 &&
+              Contrast(split.popup.key_bg, split.popup.key_sub) >= 3.0 &&
+              split.popup.key_sub != split.popup.sub,
+          "secondary text remains readable on both popup surfaces");
+
+    const std::wstring config_path = bar.PositionFilePath();
+    auto save_mode = [&config_path](const wchar_t* value) {
+      WritePrivateProfileStringW(L"statusbar", L"color_mode", value,
+                                 config_path.c_str());
+      WritePrivateProfileStringW(nullptr, nullptr, nullptr,
+                                 config_path.c_str());
+    };
+    auto sample_bar = [&bar]() {
+      using namespace Gdiplus;
+      bar.m_hover_button = -1;
+      bar.m_pressed_button = -1;
+      Bitmap bitmap(bar.m_width, bar.m_height, PixelFormat32bppPARGB);
+      Graphics graphics(&bitmap);
+      bar.Draw(graphics, bar.m_width, bar.m_height);
+      graphics.Flush(FlushIntentionSync);
+      const RECT& slot = bar.m_slot_rects[0];
+      const int inset_x =
+          (std::max)(1, static_cast<int>(std::lround(4.0f * bar.m_scale)));
+      Color c;
+      bitmap.GetPixel(slot.left + inset_x + 2,
+                      (slot.top + slot.bottom) / 2, &c);
+      return c;
+    };
+    const UIStyle original_style = ui.style();
+
+    save_mode(L"follow_theme");
+    ui.style() = dark;
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      const Gdiplus::Color c = sample_bar();
+      check(bar.m_follow_theme &&
+                bar.m_theme_signature ==
+                    PaletteSignature(FollowThemePalette(ui.style())),
+            "status bar poll reloads follow mode and tracks a dark theme");
+      check(c.GetR() == 24 && c.GetG() == 24 && c.GetB() == 28,
+            "follow mode paints the status bar with the theme background");
+    }
+
+    ui.style() = light;
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      const Gdiplus::Color c = sample_bar();
+      check(bar.m_follow_theme &&
+                bar.m_theme_signature ==
+                    PaletteSignature(FollowThemePalette(ui.style())),
+            "status bar poll tracks a light theme while following");
+      check(c.GetR() == 250 && c.GetG() == 250 && c.GetB() == 250,
+            "follow mode paints the status bar with the light theme background");
+    }
+
+    save_mode(L"default");
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      const Gdiplus::Color c = sample_bar();
+      check(!bar.m_follow_theme &&
+                bar.m_theme_signature == PaletteSignature(DefaultPalette()),
+            "status bar poll returns to the fixed palette in default mode");
+      check(c.GetR() == 35 && c.GetG() == 35 && c.GetB() == 39,
+            "default mode paints the fixed RGB(35, 35, 39) background");
+    }
+
+    save_mode(saved_color_mode[0] ? saved_color_mode : nullptr);
+    ui.style() = original_style;
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
   }
   bar.Destroy();
   check(bar.GetHwnd() == nullptr, "destroy clears the window handle");

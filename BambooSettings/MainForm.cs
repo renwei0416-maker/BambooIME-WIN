@@ -255,7 +255,7 @@ namespace BambooIME
 
         public MainForm(int initialIndex)
         {
-            CurrentIndex = initialIndex >= 0 && initialIndex <= 16 ? initialIndex : 0;
+            CurrentIndex = initialIndex >= 0 && initialIndex <= 19 && initialIndex != 7 ? initialIndex : 0;
             Text = DataStore.ProductName;
             // 打开时按主屏工作区居中；"置顶"只在打开瞬间做一次，随后解除，避免设置中心永久压住其它应用。
             StartPosition = FormStartPosition.Manual;
@@ -405,7 +405,7 @@ namespace BambooIME
             right.Resize += delegate { LayoutRight(); };
             ResumeLayout(true);
             LayoutRight();
-            // 停靠完成后侧栏才有真实高度：再按选中页把对应行滚入可见区（页 15/16 在矮窗口里需要滚动）。
+            // 停靠完成后侧栏才有真实高度：再按选中页把对应行滚入可见区（页 15/16/17 在矮窗口里需要滚动）。
             nav.SetSelected(CurrentIndex);
             RebuildPage();
         }

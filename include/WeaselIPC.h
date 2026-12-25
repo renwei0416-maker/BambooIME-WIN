@@ -45,6 +45,8 @@ enum WEASEL_IPC_COMMAND {
   // BambooIME 扩展功能（n16b AI 助手）：TSF 送光标前文本 / TSF 轮询结果。
   WEASEL_IPC_BAMBOO_AI_TEXT,
   WEASEL_IPC_BAMBOO_AI_POLL,
+  // n16r: server finished Initialize and is ready to accept a new session.
+  WEASEL_IPC_SERVER_READY,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -133,12 +135,21 @@ class Client {
 
   // 连接到服务，必要时启动服务进程
   bool Connect(ServerLauncher launcher = 0);
+  // 只等待当前忙碌的管道实例，不存在时立即失败。*pipe_busy 为 true 表示
+  // 已找到服务管道但所有实例忙碌，调用方应重试而不是再启动一个服务。
+  bool ConnectWithTimeout(DWORD timeout_ms, bool* pipe_busy = nullptr);
+  // 非阻塞地检查已有管道连接是否仍然有效
+  bool ServerAlive() const;
+  // 查询服务是否已完成初始化
+  bool IsReady();
+  // 丢弃本地连接，不发送 EndSession
+  void AbortConnection();
   // 断开连接
   void Disconnect();
   // 终止服务
   void ShutdownServer();
   // 發起會話
-  void StartSession();
+  bool StartSession();
   // 結束會話
   void EndSession();
   // 進入維護模式
@@ -192,6 +203,7 @@ class Server {
   int Stop();
   // 消息循环
   int Run();
+  void SetReady(bool ready);
 
   void SetRequestHandler(RequestHandler* pHandler);
   void AddMenuHandler(UINT uID, CommandHandler handler);
@@ -209,6 +221,17 @@ class Server {
 };
 
 inline std::wstring GetPipeName() {
+  // Isolated IPC self-tests select a session-local pipe name so they can never
+  // reach the user's running BambooIME/Weasel server.
+  wchar_t test_pipe[80] = {0};
+  DWORD test_pipe_len = ::GetEnvironmentVariableW(
+      L"BAMBOOIME_IPC_TEST_PIPE", test_pipe, _countof(test_pipe));
+  if (test_pipe_len > 0 && test_pipe_len < _countof(test_pipe) &&
+      test_pipe[0] != L'\\' && !::wcschr(test_pipe, L'\\') &&
+      !::wcschr(test_pipe, L'/')) {
+    return std::wstring(L"\\\\.\\pipe\\") + getUsername() +
+           L"\\BambooIME-Test-" + test_pipe;
+  }
   std::wstring pipe_name;
   pipe_name += L"\\\\.\\pipe\\";
   pipe_name += getUsername();

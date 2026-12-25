@@ -135,6 +135,15 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* IPC */
   bool _EnsureServerConnected();
+  void _InitServerConnectMonitor();
+  void _StartServerConnectTimer();
+  void _StopServerConnectMonitor();
+  void _OnServerConnectTick();
+  void _ReleaseServerLaunchGuard();
+  static LRESULT CALLBACK _ServerConnectWndProc(HWND hwnd,
+                                                UINT uMsg,
+                                                WPARAM wParam,
+                                                LPARAM lParam);
 
   /* BambooIME 扩展功能（n16a 输入回退） */
   void _ScheduleBambooRevert(com_ptr<ITfContext> pContext,
@@ -222,7 +231,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _UninitCompartment();
   HRESULT _HandleCompartment(REFGUID guidCompartment);
 
-  void _Reconnect();
   std::wstring _GetRootDir();
 
   bool isImmersive() const {
@@ -258,6 +266,12 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   /* Weasel Related */
   weasel::Client m_client;
   DWORD _activateFlags;
+  HWND _serverConnectWnd = nullptr;
+  bool _serverConnectTimerActive = false;
+  bool _serverSessionReady = false;
+  bool _serverForeground = false;
+  HANDLE _serverLaunchGuard = nullptr;
+  ULONGLONG _serverLaunchTick = 0;
 
   /* IME status */
   weasel::Status _status;

@@ -403,6 +403,19 @@ rem to the binaries so the output directory is directly runnable.
   if errorlevel 1 exit /b 1
   copy /Y bamboo\voice\runtime\onnxruntime_providers_shared.dll output\onnxruntime_providers_shared.dll >nul
   if errorlevel 1 exit /b 1
+  rem n16t: offline mouse-handwriting model, class index, pinyin table and notice.
+  copy /Y bamboo\handwriting\assets\ochwpro.onnx output\ochwpro.onnx >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\handwriting\assets\char_index.json output\char_index.json >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\handwriting\assets\hanzi_pinyin.tsv output\hanzi_pinyin.tsv >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\handwriting\assets\NOTICE-ochwpro.txt output\NOTICE-ochwpro.txt >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\handwriting\licenses\LICENSE-ONNXRUNTIME.txt output\LICENSE-ONNXRUNTIME.txt >nul
+  if errorlevel 1 exit /b 1
+  copy /Y bamboo\handwriting\licenses\ThirdPartyNotices-ONNXRUNTIME.txt output\ThirdPartyNotices-ONNXRUNTIME.txt >nul
+  if errorlevel 1 exit /b 1
   copy /Y bamboo\README-win.txt output\README.txt >nul
   if errorlevel 1 exit /b 1
   copy /Y bamboo\THIRD-PARTY-NOTICES.txt output\THIRD-PARTY-NOTICES.txt >nul

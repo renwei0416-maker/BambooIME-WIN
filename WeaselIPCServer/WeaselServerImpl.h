@@ -6,6 +6,7 @@
 #include <aclapi.h>  // for ACL
 #include <boost/thread.hpp>
 #include <PipeChannel.h>
+#include <atomic>
 
 #include "SecurityAttribute.h"
 
@@ -61,6 +62,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
                                  BOOL& bHandled);
   DWORD OnCommand(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+  DWORD OnServerReady(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnStartSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnEndSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnKeyEvent(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
@@ -98,6 +100,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   HWND Start();
   int Stop();
   int Run();
+  void SetReady(bool ready) { m_ready.store(ready, std::memory_order_release); }
 
   void SetRequestHandler(RequestHandler* pHandler) {
     m_pRequestHandler = pHandler;
@@ -126,6 +129,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   HMODULE m_hUser32Module;
   SecurityAttribute sa;
   BOOL m_darkMode;
+  std::atomic<bool> m_ready;
 };
 
 }  // namespace weasel

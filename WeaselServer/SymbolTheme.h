@@ -18,6 +18,7 @@ struct SymbolTheme {
   COLORREF text = RGB(242, 240, 232);       // #F2F0E8 on `back`
   COLORREF key_text = RGB(242, 240, 232);   // #F2F0E8 on `key_bg`
   COLORREF sub = RGB(138, 138, 128);        // #8A8A80
+  COLORREF key_sub = RGB(166, 166, 174);    // secondary text on `key_bg`
   COLORREF accent = RGB(111, 174, 143);     // #6FAE8F
 };
 
@@ -122,6 +123,7 @@ inline SymbolTheme LoadSymbolTheme(const UIStyle& style) {
     theme.text = ReadableOn(theme.back, theme.text, 3.5);
     theme.key_text = ReadableOn(theme.key_bg, theme.key_text, 3.5);
     theme.sub = ReadableOn(theme.back, theme.sub, 3.0);
+    theme.key_sub = ReadableOn(theme.key_bg, theme.key_sub, 3.0);
     theme.accent = DistinctFrom(theme.back, theme.accent, 1.25);
     return theme;
   }
@@ -155,6 +157,7 @@ inline SymbolTheme LoadSymbolTheme(const UIStyle& style) {
   theme.key_text = has_raw_text ? ReadableOn(theme.key_bg, raw_text, 3.5)
                                 : BlackOrWhite(theme.key_bg);
   theme.sub = ReadableOn(theme.back, raw_sub, 3.0);
+  theme.key_sub = ReadableOn(theme.key_bg, raw_sub, 3.0);
   theme.accent = DistinctFrom(theme.back, raw_accent, 1.25);
   return theme;
 }

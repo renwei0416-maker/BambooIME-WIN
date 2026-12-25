@@ -14,7 +14,10 @@
 #include "StatusBar.h"
 #include "TriangleMenu.h"
 #include "SymbolPanel.h"
+#include "HandwritingPanel.h"
+#include "ClipboardPanel.h"
 #include "BambooNotice.h"
+#include "ScreenshotOverlay.h"
 
 namespace fs = std::filesystem;
 
@@ -61,6 +64,9 @@ class WeaselServerApp {
   // windows so they do not steal focus from the edit field.
   void OnTriangleClicked();
   void ShowSymbolPanel();
+  void ShowHandwritingPanel();
+  void ShowClipboardPanel();
+  void ShowScreenshot();
   void StartVoiceHelper();
   void StopVoiceHelper();
   void ToggleVoice();
@@ -72,6 +78,9 @@ class WeaselServerApp {
   weasel::WeaselStatusBar status_bar;
   weasel::TriangleMenu triangle_menu;
   weasel::SymbolPanel symbol_panel;
+  weasel::HandwritingPanel handwriting_panel;
+  weasel::ClipboardPanel clipboard_panel;
+  bamboo::ScreenshotOverlay screenshot_overlay;
   bool m_voice_started = false;
   BambooNotice m_notice;
 };

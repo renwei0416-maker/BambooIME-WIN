@@ -86,7 +86,9 @@ class SymbolPanel {
   static const UINT WM_SYMBOL_ESCAPE = WM_APP + 0x541;
   static const UINT_PTR kToastTimer = 1;
   static const UINT_PTR kLongPressTimer = 2;
+  static const UINT_PTR kThemeTimer = 3;
   static const UINT kLongPressMs = 600;
+  static const UINT kThemePollMs = 200;
 
   struct TabLayout {
     int left = 0;   // content coordinates (relative to the tab strip's start)
@@ -111,6 +113,9 @@ class SymbolPanel {
   void DrawConfirmDialog(Gdiplus::Graphics& graphics);
   void DrawToast(Gdiplus::Graphics& graphics);
   bool Paint();
+  // Re-resolves the colour mode and palette signature; true when either
+  // changed since the previous call.
+  bool SyncTheme();
 
   void UpdateLayout();
   void RebuildTabs(bool center_selected);
@@ -136,7 +141,6 @@ class SymbolPanel {
 
   void InstallHooks();
   void RemoveHooks();
-  static LRESULT CALLBACK MouseHookProc(int code, WPARAM wparam, LPARAM lparam);
   static LRESULT CALLBACK KeyHookProc(int code, WPARAM wparam, LPARAM lparam);
 
   UI& m_ui;
@@ -174,6 +178,9 @@ class SymbolPanel {
   bool m_hover_exit = false;
   bool m_pressed_exit = false;
   bool m_tracking_mouse = false;
+  // Last colour mode and palette signature observed by the theme poll timer.
+  bool m_follow_theme = false;
+  unsigned long long m_theme_signature = 0;
 
   // Tab strip press / drag / long-press.
   bool m_tab_pointer_down = false;
@@ -209,7 +216,6 @@ class SymbolPanel {
   std::function<bool(const std::wstring&)> m_injector;
 
   static SymbolPanel* s_hook_owner;
-  static HHOOK s_mouse_hook;
   static HHOOK s_key_hook;
 };
 
