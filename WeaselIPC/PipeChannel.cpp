@@ -38,13 +38,43 @@ bool PipeChannelBase::_Ensure() {
   return true;
 }
 
-HANDLE PipeChannelBase::_Connect(const wchar_t* name) {
+HANDLE PipeChannelBase::_Connect(const wchar_t* name,
+                                 DWORD timeout_ms,
+                                 bool* pipe_busy) {
+  if (pipe_busy)
+    *pipe_busy = false;
+  const ULONGLONG deadline =
+      timeout_ms == INFINITE ? MAXULONGLONG
+                             : ::GetTickCount64() + timeout_ms;
   HANDLE pipe = INVALID_HANDLE_VALUE;
-  while (_Invalid(pipe = _TryConnect()))
-    ::WaitNamedPipe(name, 500);
+  for (;;) {
+    pipe = _TryConnect();
+    if (!_Invalid(pipe))
+      break;
+    // _TryConnect only returns INVALID when all instances are busy. Absent
+    // pipes throw ERROR_FILE_NOT_FOUND above and fail immediately.
+    if (timeout_ms != INFINITE) {
+      const ULONGLONG now = ::GetTickCount64();
+      if (now >= deadline) {
+        // CreateFile reached the server's namespace, but every listener was
+        // occupied.  The caller must retry, not start another server process.
+        if (pipe_busy)
+          *pipe_busy = true;
+        return INVALID_HANDLE_VALUE;
+      }
+      const ULONGLONG remaining = deadline - now;
+      const DWORD wait_ms =
+          remaining > 500 ? 500 : static_cast<DWORD>(remaining);
+      ::WaitNamedPipeW(name, wait_ms);
+    } else {
+      ::WaitNamedPipeW(name, 500);
+    }
+  }
   DWORD mode = PIPE_READMODE_MESSAGE;
   if (!SetNamedPipeHandleState(pipe, &mode, NULL, NULL)) {
-    _ThrowLastError;
+    const DWORD error = ::GetLastError();
+    ::CloseHandle(pipe);
+    _ThrowCode(error);
   }
   return pipe;
 }

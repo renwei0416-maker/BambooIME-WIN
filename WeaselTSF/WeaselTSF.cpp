@@ -1,9 +1,7 @@
 #include "stdafx.h"
 
 #include <WeaselIPCData.h>
-#include <thread>
 #include <shellapi.h>
-#include <tlhelp32.h>
 #include "WeaselTSF.h"
 #include "CandidateList.h"
 #include "LanguageBar.h"
@@ -18,6 +16,23 @@ static void error_message(const WCHAR* msg) {
     MessageBox(NULL, msg, get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
   }
 }
+
+namespace {
+constexpr UINT_PTR kServerConnectTimerId = 0xB8A1;
+constexpr UINT kServerConnectIntervalMs = 200;
+constexpr ULONGLONG kServerLaunchCooldownMs = 5000;
+constexpr wchar_t kServerConnectWindowClass[] =
+    L"BambooIME.ServerConnectionMonitor";
+
+HINSTANCE GetBambooTsfModule() {
+  HMODULE module = nullptr;
+  ::GetModuleHandleExW(
+      GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+      reinterpret_cast<LPCWSTR>(&GetBambooTsfModule), &module);
+  return module;
+}
+}  // namespace
 
 WeaselTSF::WeaselTSF() {
   _cRef = 1;
@@ -38,6 +53,7 @@ WeaselTSF::WeaselTSF() {
 }
 
 WeaselTSF::~WeaselTSF() {
+  _StopServerConnectMonitor();
   DllRelease();
 }
 
@@ -98,7 +114,12 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 
 STDMETHODIMP WeaselTSF::Deactivate() {
   _StopBambooKeysTimer();
-  m_client.EndSession();
+  _StopServerConnectMonitor();
+  if (m_client.ServerAlive())
+    m_client.EndSession();
+  m_client.AbortConnection();
+  _serverSessionReady = false;
+  _serverForeground = false;
 
   _InitTextEditSink(com_ptr<ITfDocumentMgr>());
 
@@ -177,16 +198,21 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
   RegGetStringValue(HKEY_CURRENT_USER, L"Software\\BambooIME",
                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
   _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
-  if (m_client.Echo()) {
-    m_client.ProcessKeyEvent(0);
-    weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
-    bool ok = m_client.GetResponseData(std::ref(parser));
-    if (ok)
-      _UpdateLanguageBar(_status);
-  }
+  _serverForeground = true;
+  if (!_EnsureServerConnected())
+    return S_OK;
+  m_client.FocusIn();
+  m_client.ProcessKeyEvent(0);
+  weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
+  bool ok = m_client.GetResponseData(std::ref(parser));
+  if (ok)
+    _UpdateLanguageBar(_status);
   return S_OK;
 }
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
+  _serverForeground = false;
+  if (m_client.ServerAlive())
+    m_client.FocusOut();
   _AbortComposition();
   return S_OK;
 }
@@ -216,80 +242,167 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
   }
 
   if (isActivated) {
+    _serverForeground = true;
     _ShowLanguageBar(TRUE);
     _UpdateLanguageBar(_status);
+    if (_EnsureServerConnected())
+      m_client.FocusIn();
   } else {
+    _serverForeground = false;
     _DeleteCandidateList();
     _ShowLanguageBar(FALSE);
   }
   return S_OK;
 }
 
-void WeaselTSF::_Reconnect() {
-  m_client.Disconnect();
-  m_client.Connect(NULL);
-  m_client.StartSession();
+void WeaselTSF::_InitServerConnectMonitor() {
+  if (_serverConnectWnd)
+    return;
+  HINSTANCE instance = GetBambooTsfModule();
+  if (!instance)
+    return;
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = &WeaselTSF::_ServerConnectWndProc;
+  wc.hInstance = instance;
+  wc.lpszClassName = kServerConnectWindowClass;
+  if (!::RegisterClassExW(&wc) &&
+      ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+    return;
+
+  _serverConnectWnd =
+      ::CreateWindowExW(0, kServerConnectWindowClass, L"", 0, 0, 0, 0, 0,
+                        HWND_MESSAGE, nullptr, instance, this);
+}
+
+void WeaselTSF::_StartServerConnectTimer() {
+  _InitServerConnectMonitor();
+  if (!_serverConnectWnd || _serverConnectTimerActive)
+    return;
+  _serverConnectTimerActive =
+      ::SetTimer(_serverConnectWnd, kServerConnectTimerId,
+                 kServerConnectIntervalMs, nullptr) != 0;
+}
+
+void WeaselTSF::_StopServerConnectMonitor() {
+  if (_serverConnectWnd) {
+    HWND hwnd = _serverConnectWnd;
+    _serverConnectWnd = nullptr;
+    if (_serverConnectTimerActive)
+      ::KillTimer(hwnd, kServerConnectTimerId);
+    _serverConnectTimerActive = false;
+    ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    ::DestroyWindow(hwnd);
+  }
+  _ReleaseServerLaunchGuard();
+}
+
+void WeaselTSF::_ReleaseServerLaunchGuard() {
+  if (_serverLaunchGuard) {
+    ::CloseHandle(_serverLaunchGuard);
+    _serverLaunchGuard = nullptr;
+  }
+  _serverLaunchTick = 0;
+}
+
+LRESULT CALLBACK WeaselTSF::_ServerConnectWndProc(HWND hwnd,
+                                                  UINT uMsg,
+                                                  WPARAM wParam,
+                                                  LPARAM lParam) {
+  if (uMsg == WM_NCCREATE) {
+    auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+    ::SetWindowLongPtrW(
+        hwnd, GWLP_USERDATA,
+        reinterpret_cast<LONG_PTR>(create ? create->lpCreateParams : nullptr));
+    return TRUE;
+  }
+
+  auto* self =
+      reinterpret_cast<WeaselTSF*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (self && uMsg == WM_TIMER && wParam == kServerConnectTimerId) {
+    self->_OnServerConnectTick();
+    return 0;
+  }
+  return ::DefWindowProcW(hwnd, uMsg, wParam, lParam);
+}
+
+void WeaselTSF::_OnServerConnectTick() {
+  if (!_pThreadMgr)
+    return;
+
+  if (_serverSessionReady) {
+    if (m_client.Echo())
+      return;
+    _serverSessionReady = false;
+  }
+
+  if (!m_client.ServerAlive()) {
+    m_client.AbortConnection();
+    bool pipe_busy = false;
+    if (!m_client.ConnectWithTimeout(0, &pipe_busy)) {
+      // A live server with all pipe instances occupied is already running:
+      // keep the short retry timer instead of launching another server (which
+      // would restart the running instance).
+      if (pipe_busy)
+        return;
+      const ULONGLONG now = ::GetTickCount64();
+      if (_serverLaunchGuard &&
+          now - _serverLaunchTick >= kServerLaunchCooldownMs) {
+        _ReleaseServerLaunchGuard();
+      }
+      if (!_serverLaunchGuard) {
+        const std::wstring launchName =
+            L"Local\\BambooIME-TsfLaunch-" + getUsername();
+        HANDLE guard = ::CreateMutexW(nullptr, FALSE, launchName.c_str());
+        if (guard) {
+          if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+            ::CloseHandle(guard);
+          } else {
+            _serverLaunchGuard = guard;
+            _serverLaunchTick = now;
+            const std::wstring dir = _GetRootDir();
+            if (!dir.empty()) {
+              const std::wstring server = dir + L"\\WeaselServer.exe";
+              ::ShellExecuteW(nullptr, L"open", server.c_str(), nullptr,
+                              dir.c_str(), SW_HIDE);
+            }
+          }
+        }
+      }
+      return;
+    }
+  }
+
+  if (!m_client.IsReady())
+    return;
+  if (!m_client.StartSession())
+    return;
+
+  _serverSessionReady = true;
+  if (_serverConnectTimerActive && _serverConnectWnd) {
+    ::KillTimer(_serverConnectWnd, kServerConnectTimerId);
+    _serverConnectTimerActive = false;
+  }
+  _ReleaseServerLaunchGuard();
+
   weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
-  bool ok = m_client.GetResponseData(std::ref(parser));
-  if (ok) {
+  if (m_client.GetResponseData(std::ref(parser)))
     _UpdateLanguageBar(_status);
+  if (_serverForeground) {
+    m_client.FocusIn();
+    if (!m_client.ServerAlive()) {
+      _serverSessionReady = false;
+      _StartServerConnectTimer();
+    }
   }
 }
 
-static unsigned int retry = 0;
-
 bool WeaselTSF::_EnsureServerConnected() {
-  if (!m_client.Echo()) {
-    _Reconnect();
-    retry++;
-    if (retry >= 6) {
-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerExclusiveMutex");
-      const std::wstring expectedServer = _GetRootDir() + L"\\WeaselServer.exe";
-      const auto count_server_process = [&]() -> int {
-        int count = 0;
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == INVALID_HANDLE_VALUE)
-          return 0;
-        PROCESSENTRY32 pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32First(snap, &pe)) {
-          do {
-            // Only count the server stored in our own installation directory:
-            // the upstream Weasel server uses the same executable name.
-            HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
-                                      pe.th32ProcessID);
-            if (!proc)
-              continue;
-            WCHAR image[MAX_PATH] = {0};
-            DWORD imageSize = _countof(image);
-            if (QueryFullProcessImageNameW(proc, 0, image, &imageSize) &&
-                _wcsicmp(image, expectedServer.c_str()) == 0)
-              count++;
-            CloseHandle(proc);
-          } while (Process32Next(snap, &pe));
-        }
-        CloseHandle(snap);
-        return count;
-      };
-      if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
-          !count_server_process()) {
-        std::wstring dir = _GetRootDir();
-        std::thread th([dir, this]() {
-          ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
-                        NULL, dir.c_str(), SW_HIDE);
-          // wait 500ms, then reconnect
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
-          _Reconnect();
-        });
-        th.detach();
-      }
-      if (hMutex) {
-        CloseHandle(hMutex);
-      }
-      retry = 0;
-    }
-    return (m_client.Echo() != 0);
-  } else {
+  if (_serverSessionReady && m_client.Echo())
     return true;
-  }
+  _serverSessionReady = false;
+  _StartServerConnectTimer();
+  _OnServerConnectTick();
+  return _serverSessionReady;
 }

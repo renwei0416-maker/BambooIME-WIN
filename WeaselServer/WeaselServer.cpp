@@ -15,6 +15,12 @@
 #include <memory>
 #include <atlstr.h>
 #include "StatusBar.h"
+#include "SymbolPanel.h"
+#include "HandwritingPanel.h"
+#include "ClipboardPanel.h"
+#include "ClipboardSearchHost.h"
+#include "BambooIpcSelfTest.h"
+#include "ScreenshotOverlay.h"
 #pragma comment(lib, "Shcore.lib")
 CAppModule _Module;
 
@@ -35,6 +41,14 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     return 0;
   }
   SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+
+  // BambooIME n19: clipboard search helper.  Must run before ImmDisableIME
+  // (the helper's EDIT control relies on the user's IME) and before the
+  // single-instance check (it is a short-lived child of WeaselServer.exe).
+  if (const int helper = weasel::RunBambooClipboardSearchHostCommand(lpstrCmdLine);
+      helper >= 0) {
+    return helper;
+  }
 
   // 防止服务进程开启输入法
   ImmDisableIME(-1);
@@ -74,6 +88,51 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     return statusbar_result;
   }
 
+  // BambooIME（n16o）: 符号面板 / 三角菜单的自测与预览模式，同样在单实例
+  // 分流之前处理，不碰 Rime、TSF 会话或正在运行的 WeaselServer。
+  const int bamboo_symbol_result = weasel::RunBambooSymbolCommand(lpstrCmdLine);
+  if (bamboo_symbol_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_symbol_result;
+  }
+
+  // n16t: handwriting board self-test / snapshots, also isolated from the
+  // running server, Rime and the real user profile.
+  const int bamboo_handwriting_result =
+      weasel::RunBambooHandwritingCommand(lpstrCmdLine);
+  if (bamboo_handwriting_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_handwriting_result;
+  }
+
+  // n18: clipboard panel self-test / snapshots, likewise isolated.
+  const int bamboo_clipboard_result =
+      weasel::RunBambooClipboardCommand(lpstrCmdLine);
+  if (bamboo_clipboard_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_clipboard_result;
+  }
+
+  // n21: screenshot overlay self-test / preview, likewise isolated.
+  const int bamboo_screenshot_result =
+      bamboo::RunBambooScreenshotCommand(lpstrCmdLine);
+  if (bamboo_screenshot_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_screenshot_result;
+  }
+
+  // n16r: isolated client/server checks own a uniquely named pipe and mutex.
+  const int bamboo_ipc_result = weasel::RunBambooIpcCommand(lpstrCmdLine);
+  if (bamboo_ipc_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_ipc_result;
+  }
+
   if (!wcscmp(L"/userdir", lpstrCmdLine)) {
     CreateDirectory(WeaselUserDataPath().c_str(), NULL);
     WeaselServerApp::explore(WeaselUserDataPath());
@@ -93,6 +152,14 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
       else
         client.TrayCommand(ID_WEASELTRAY_DISABLE_ASCII);
     }
+    return 0;
+  }
+  // n21: open the screenshot overlay in the running server (used by the
+  // settings center's screenshot page / any external launcher).
+  if (!_wcsicmp(lpstrCmdLine, L"/screenshot")) {
+    weasel::Client client;
+    if (client.Connect())
+      client.TrayCommand(ID_WEASELTRAY_SCREENSHOT);
     return 0;
   }
 

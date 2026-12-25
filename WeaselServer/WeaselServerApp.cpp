@@ -1,11 +1,16 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselServerApp.h"
 #include <filesystem>
 
 WeaselServerApp::WeaselServerApp()
     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
       tray_icon(m_ui),
-      status_bar(m_ui) {
+      status_bar(m_ui),
+      triangle_menu(m_ui),
+      symbol_panel(m_ui),
+      handwriting_panel(m_ui),
+      clipboard_panel(m_ui),
+      screenshot_overlay(m_server.GetHWnd()) {
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
@@ -17,6 +22,27 @@ WeaselServerApp::WeaselServerApp()
                              std::wstring());
   });
   status_bar.SetVoiceHandler([this]() { ToggleVoice(); });
+  status_bar.SetSymbolsHandler([this]() { OnTriangleClicked(); });
+  weasel::TriangleMenu::Item symbol_panel_item;
+  symbol_panel_item.id = L"symbol_panel";
+  symbol_panel_item.label = L"符号面板";
+  symbol_panel_item.invoke = [this]() { ShowSymbolPanel(); };
+  triangle_menu.RegisterItem(std::move(symbol_panel_item));
+  weasel::TriangleMenu::Item handwriting_item;
+  handwriting_item.id = L"handwriting";
+  handwriting_item.label = L"手写板";
+  handwriting_item.invoke = [this]() { ShowHandwritingPanel(); };
+  triangle_menu.RegisterItem(std::move(handwriting_item));
+  weasel::TriangleMenu::Item clipboard_item;
+  clipboard_item.id = L"clipboard";
+  clipboard_item.label = L"剪贴板";
+  clipboard_item.invoke = [this]() { ShowClipboardPanel(); };
+  triangle_menu.RegisterItem(std::move(clipboard_item));
+  weasel::TriangleMenu::Item screenshot_item;
+  screenshot_item.id = L"screenshot";
+  screenshot_item.label = L"截图";
+  screenshot_item.invoke = [this]() { ShowScreenshot(); };
+  triangle_menu.RegisterItem(std::move(screenshot_item));
   SetupMenuHandlers();
 }
 
@@ -54,12 +80,39 @@ int WeaselServerApp::Run() {
     LOG(ERROR) << "failed to create input status bar";
   else
     LOG(INFO) << "input status bar created";
+  if (!triangle_menu.Create(m_server.GetHWnd()))
+    LOG(ERROR) << "failed to create triangle menu";
+  if (!symbol_panel.Create(m_server.GetHWnd()))
+    LOG(ERROR) << "failed to create symbol panel";
+  if (!handwriting_panel.Create(m_server.GetHWnd(), install_dir().wstring()))
+    LOG(ERROR) << "failed to create handwriting panel";
+  if (!clipboard_panel.Create(m_server.GetHWnd()))
+    LOG(ERROR) << "failed to create clipboard panel";
+  if (!screenshot_overlay.Create())
+    LOG(ERROR) << "failed to create screenshot overlay";
+  screenshot_overlay.SetBeforeCapture([this]() {
+    status_bar.SetCaptureSuppressed(true);
+    m_notice.Hide();
+  });
+  screenshot_overlay.SetOnFinished(
+      [this](const bamboo::ScreenshotOutcome& outcome) {
+        status_bar.SetCaptureSuppressed(false);
+        if (!outcome.message.empty())
+          m_notice.Show(outcome.message);
+      });
   m_handler->OnUpdateUI([this]() {
     tray_icon.RequestRefresh();
     status_bar.RequestRefresh();
   });
-  m_handler->OnActivationChanged(
-      [this](bool active) { status_bar.OnActivationChanged(active); });
+  m_handler->OnActivationChanged([this](bool active) {
+    status_bar.OnActivationChanged(active);
+    if (!active) {
+      // BambooIME n19: only the triangle menu closes when WeaselServer loses
+      // activation.  The symbol, handwriting and clipboard boards stay open
+      // until the user closes them (x / Esc / toggling their menu item).
+      triangle_menu.RequestDismiss();
+    }
+  });
 
   LOG(INFO) << "initializing Rime handler";
   m_handler->Initialize();
@@ -75,10 +128,17 @@ int WeaselServerApp::Run() {
   StartVoiceHelper();
 
   LOG(INFO) << "entering IPC message loop";
+  m_server.SetReady(true);
   int ret = m_server.Run();
+  m_server.SetReady(false);
   LOG(INFO) << "IPC message loop returned: " << ret;
 
   StopVoiceHelper();
+  screenshot_overlay.Destroy();
+  clipboard_panel.Destroy();
+  handwriting_panel.Destroy();
+  symbol_panel.Destroy();
+  triangle_menu.Destroy();
   m_notice.Destroy();
   tray_icon.DisableRefresh();
   status_bar.Destroy();
@@ -86,6 +146,97 @@ int WeaselServerApp::Run() {
   m_ui.Destroy();
   tray_icon.RemoveIcon();
   return ret;
+}
+
+void WeaselServerApp::OnTriangleClicked() {
+  if (clipboard_panel.IsVisible()) {
+    clipboard_panel.Hide();
+    triangle_menu.Hide();
+    return;
+  }
+  if (handwriting_panel.IsVisible()) {
+    handwriting_panel.Hide();
+    triangle_menu.Hide();
+    return;
+  }
+  if (symbol_panel.IsVisible()) {
+    symbol_panel.Hide();
+    triangle_menu.Hide();
+    return;
+  }
+  if (triangle_menu.IsVisible()) {
+    triangle_menu.Hide();
+    return;
+  }
+  RECT anchor = {0, 0, 0, 0};
+  if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
+    LOG(WARNING) << "symbols button is not visible on the status bar";
+    return;
+  }
+  triangle_menu.ShowAt(anchor);
+}
+
+void WeaselServerApp::ShowSymbolPanel() {
+  triangle_menu.Hide();
+  handwriting_panel.Hide();
+  clipboard_panel.Hide();
+  if (symbol_panel.IsVisible()) {
+    symbol_panel.Hide();
+    return;
+  }
+  RECT anchor = {0, 0, 0, 0};
+  if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
+    LOG(WARNING) << "symbols button is not visible on the status bar";
+    return;
+  }
+  symbol_panel.ShowAt(anchor);
+}
+
+void WeaselServerApp::ShowHandwritingPanel() {
+  triangle_menu.Hide();
+  symbol_panel.Hide();
+  clipboard_panel.Hide();
+  if (handwriting_panel.IsVisible()) {
+    handwriting_panel.Hide();
+    return;
+  }
+  RECT anchor = {0, 0, 0, 0};
+  if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
+    LOG(WARNING) << "symbols button is not visible on the status bar";
+    return;
+  }
+  handwriting_panel.ShowAt(anchor);
+}
+
+void WeaselServerApp::ShowClipboardPanel() {
+  triangle_menu.Hide();
+  symbol_panel.Hide();
+  handwriting_panel.Hide();
+  if (clipboard_panel.IsVisible()) {
+    clipboard_panel.Hide();
+    return;
+  }
+  RECT anchor = {0, 0, 0, 0};
+  if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
+    LOG(WARNING) << "symbols button is not visible on the status bar";
+    return;
+  }
+  clipboard_panel.ShowAt(anchor);
+}
+
+void WeaselServerApp::ShowScreenshot() {
+  if (screenshot_overlay.IsVisible())
+    return;
+  triangle_menu.Hide();
+  symbol_panel.Hide();
+  handwriting_panel.Hide();
+  clipboard_panel.Hide();
+  std::wstring error;
+  if (!screenshot_overlay.StartAfter(120, &error)) {
+    status_bar.SetCaptureSuppressed(false);
+    if (!error.empty())
+      m_notice.Show(error);
+  }
 }
 
 // BambooVoice.exe owns microphone capture, offline recognition and text
@@ -180,6 +331,10 @@ void WeaselServerApp::SetupMenuHandlers() {
       std::bind(execute, dir / L"BambooSettings.exe", std::wstring(L"/page 7")));
   m_server.AddMenuHandler(ID_WEASELTRAY_VOICE, [this] {
     ToggleVoice();
+    return true;
+  });
+  m_server.AddMenuHandler(ID_WEASELTRAY_SCREENSHOT, [this] {
+    ShowScreenshot();
     return true;
   });
 }

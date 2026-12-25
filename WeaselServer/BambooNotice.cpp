@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "BambooNotice.h"
 #include <commctrl.h>
 #include <windowsx.h>
@@ -81,6 +81,12 @@ void BambooNotice::Show(const std::wstring& text) {
   }
 }
 
+void BambooNotice::Hide() {
+  if (!_hwnd)
+    return;
+  PostMessageW(_hwnd, WM_BAMBOO_NOTICE_HIDE, 0, 0);
+}
+
 LRESULT CALLBACK BambooNotice::_WndProc(HWND hwnd,
                                         UINT msg,
                                         WPARAM wParam,
@@ -113,6 +119,10 @@ LRESULT BambooNotice::_OnMessage(HWND hwnd,
       }
       return 0;
     }
+    case WM_BAMBOO_NOTICE_HIDE:
+      KillTimer(hwnd, kHideTimerId);
+      _HideNow();
+      return 0;
     case WM_TIMER:
       if (wParam == kHideTimerId) {
         KillTimer(hwnd, kHideTimerId);

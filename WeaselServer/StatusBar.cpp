@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "StatusBar.h"
+#include "StatusBarTheme.h"
 
 #include <WeaselUtility.h>
 #include <BambooMenu.h>
@@ -20,18 +21,8 @@ namespace weasel {
 namespace {
 
 const wchar_t kStatusBarClass[] = L"BambooIMEStatusBar";
-const COLORREF kBarBackground = RGB(35, 35, 39);
-const COLORREF kBarBorder = RGB(72, 72, 79);
-const COLORREF kButtonHover = RGB(58, 58, 64);
-const COLORREF kButtonPressed = RGB(75, 75, 82);
-// Wine red for active/selected buttons.  Hover and pressed variants stay in
-// the same family so a pressed active button never flashes back to grey.
-const COLORREF kButtonActive = RGB(138, 43, 61);
-const COLORREF kButtonActiveHover = RGB(158, 52, 72);
-const COLORREF kButtonActivePressed = RGB(110, 32, 46);
-const COLORREF kTextNormal = RGB(232, 232, 236);
-const COLORREF kTextActive = RGB(255, 255, 255);
-const COLORREF kTextDisabled = RGB(126, 126, 134);
+// Bar and button colours live in bamboo_statusbar_theme (StatusBarTheme.h);
+// the default palette keeps the fixed n16q values.
 const UINT_PTR kStatusPollTimer = 1;
 const UINT kStatusPollMs = 200;
 
@@ -190,7 +181,8 @@ void DrawMicrophone(Gdiplus::Graphics& graphics, const RECT& rect,
   using namespace Gdiplus;
   const float cx = (rect.left + rect.right) * 0.5f;
   const float cy = (rect.top + rect.bottom) * 0.5f;
-  const float unit = (rect.bottom - rect.top) / 16.0f;
+  // Shrunk by one fifth: every length below is expressed in this 80% unit.
+  const float unit = (rect.bottom - rect.top) / 16.0f * 0.8f;
 
   SolidBrush brush(ToColor(color));
   GraphicsPath body;
@@ -211,6 +203,23 @@ void DrawMicrophone(Gdiplus::Graphics& graphics, const RECT& rect,
   graphics.DrawLine(&pen, cx, cradle_bottom, cx, cy + 5.3f * unit);
   graphics.DrawLine(&pen, cx - 2.5f * unit, cy + 5.3f * unit,
                     cx + 2.5f * unit, cy + 5.3f * unit);
+}
+
+// Upward-pointing triangle that opens the BambooIME symbol panel.  Built
+// in units of the slot height like the other status-bar icons.
+void DrawTriangle(Gdiplus::Graphics& graphics, const RECT& rect,
+                  COLORREF color) {
+  using namespace Gdiplus;
+  const float cx = (rect.left + rect.right) * 0.5f;
+  const float cy = (rect.top + rect.bottom) * 0.5f;
+  const float unit = (rect.bottom - rect.top) / 16.0f;
+  const float half_w = 3.7f * unit;
+  const float half_h = 2.6f * unit;
+  PointF points[3] = {PointF(cx - half_w, cy + half_h * 0.7f),
+                      PointF(cx + half_w, cy + half_h * 0.7f),
+                      PointF(cx, cy - half_h * 1.3f)};
+  SolidBrush brush(ToColor(color));
+  graphics.FillPolygon(&brush, points, 3);
 }
 
 void PumpMessages() {
@@ -288,6 +297,18 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
       bar.m_option_callback("ascii_punct", !current);
   };
   bar.RegisterButton(std::move(punct));
+
+  // BambooIME 符号面板入口：三角形按钮（与 Android 状态栏一致）。单击它
+  // 打开小菜单；菜单中的“符号面板”项再打开符号面板。
+  StatusBarButton symbols;
+  symbols.id = L"symbols";
+  symbols.icon = StatusBarIcon::Triangle;
+  symbols.width = 34;
+  symbols.click = [&bar]() {
+    if (bar.m_symbols_callback)
+      bar.m_symbols_callback();
+  };
+  bar.RegisterButton(std::move(symbols));
 
   // BambooIME 语音输入：点击开始 / 结束听写。真正的录音与识别由
   // BambooVoice.exe 负责，状态条只发一个切换信号。它和齿轮一样是矢量
@@ -412,6 +433,13 @@ BOOL WeaselStatusBar::Create(HWND owner) {
   m_hwnd.store(hwnd);
   m_hidden = LoadHiddenButtons(PositionFilePath());
   m_caps_on = CapsLockIsOn();
+  {
+    const bamboo_statusbar_theme::ColorMode mode =
+        bamboo_statusbar_theme::LoadColorMode(PositionFilePath());
+    m_follow_theme = mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+    m_theme_signature = bamboo_statusbar_theme::PaletteSignature(
+        bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+  }
 
   UpdateLayout();
 
@@ -483,6 +511,13 @@ void WeaselStatusBar::OnActivationChanged(bool active) {
     PostMessageW(hwnd, WM_STATUS_REFRESH, 0, 0);
 }
 
+void WeaselStatusBar::SetCaptureSuppressed(bool suppressed) {
+  m_capture_suppressed.store(suppressed);
+  HWND hwnd = m_hwnd.load();
+  if (hwnd)
+    SendMessageW(hwnd, WM_STATUS_REFRESH, 0, 0);
+}
+
 void WeaselStatusBar::ApplyRefresh() {
   Snapshot snapshot;
   bool active = false;
@@ -499,8 +534,21 @@ void WeaselStatusBar::ApplyRefresh() {
   const bool hidden_changed = hidden != m_hidden;
   if (hidden_changed)
     m_hidden = std::move(hidden);
-  const bool changed = hidden_changed || !m_last_valid || !snapshot.valid ||
-                       !(snapshot.status == m_last_status);
+  // The settings page saves the hidden button list and the colour mode in the
+  // same file; resolve both here so one refresh updates visibility and colours.
+  const bamboo_statusbar_theme::ColorMode mode =
+      bamboo_statusbar_theme::LoadColorMode(PositionFilePath());
+  const bool follow = mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+  const unsigned long long signature = bamboo_statusbar_theme::PaletteSignature(
+      bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+  const bool palette_changed =
+      follow != m_follow_theme || signature != m_theme_signature;
+  if (palette_changed) {
+    m_follow_theme = follow;
+    m_theme_signature = signature;
+  }
+  const bool changed = hidden_changed || palette_changed || !m_last_valid ||
+                       !snapshot.valid || !(snapshot.status == m_last_status);
   if (snapshot.valid) {
     m_last_status = snapshot.status;
     m_last_valid = true;
@@ -510,7 +558,7 @@ void WeaselStatusBar::ApplyRefresh() {
     UpdateLayout();
 
   const bool show = active && m_last_valid && !m_last_status.disabled &&
-                    !m_slot_rects.empty();
+                    !m_slot_rects.empty() && !m_capture_suppressed.load();
   if (show) {
     if (!IsWindowVisible(hwnd)) {
       ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -542,7 +590,9 @@ void WeaselStatusBar::UpdateLayout() {
 
   const int padding =
       (std::max)(1, static_cast<int>(std::lround(4.0f * m_scale)));
-  const int gap = (std::max)(1, static_cast<int>(std::lround(2.0f * m_scale)));
+  // Half the previous spacing between adjacent buttons (was 2.0 at 96 DPI);
+  // the total bar width shrinks with it because it is derived from the slots.
+  const int gap = (std::max)(1, static_cast<int>(std::lround(1.0f * m_scale)));
   const int height =
       (std::max)(24, static_cast<int>(std::lround(36.0f * m_scale)));
 
@@ -668,6 +718,25 @@ int WeaselStatusBar::SlotForButton(size_t button_index) const {
   return -1;
 }
 
+bool WeaselStatusBar::GetButtonScreenRect(const std::wstring& id,
+                                          RECT& out) const {
+  HWND hwnd = m_hwnd.load();
+  if (!hwnd)
+    return false;
+  for (size_t i = 0; i < m_buttons.size(); ++i) {
+    if (m_buttons[i].id != id)
+      continue;
+    const int slot = SlotForButton(i);
+    if (slot < 0 || slot >= static_cast<int>(m_slot_rects.size()))
+      return false;
+    RECT rect = m_slot_rects[static_cast<size_t>(slot)];
+    MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&rect), 2);
+    out = rect;
+    return true;
+  }
+  return false;
+}
+
 void WeaselStatusBar::EnsureMouseLeaveTracking() {
   if (m_tracking_mouse)
     return;
@@ -681,6 +750,13 @@ void WeaselStatusBar::EnsureMouseLeaveTracking() {
 
 void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
   using namespace Gdiplus;
+  // Resolve from the effective runtime style on every paint so theme switches
+  // and colour mode changes are reflected without extra wiring.
+  const bamboo_statusbar_theme::Palette palette =
+      bamboo_statusbar_theme::ResolvePalette(
+          m_ui.style(),
+          m_follow_theme ? bamboo_statusbar_theme::ColorMode::FollowTheme
+                         : bamboo_statusbar_theme::ColorMode::Default);
   // Transparent canvas: the rounded bar and small rounded highlights are
   // alpha-antialiased into this surface, so no hard 1-bit region is needed.
   graphics.Clear(Color(0, 0, 0, 0));
@@ -693,7 +769,7 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
                RectF(0.0f, 0.0f, static_cast<REAL>(width),
                      static_cast<REAL>(height)),
                height * 0.5f);
-  SolidBrush background(ToColor(kBarBackground));
+  SolidBrush background(ToColor(palette.background));
   graphics.FillPath(&background, &bar_path);
 
   GraphicsPath border_path;
@@ -701,7 +777,7 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
                RectF(0.5f, 0.5f, static_cast<REAL>(width) - 1.0f,
                      static_cast<REAL>(height) - 1.0f),
                (height - 1.0f) * 0.5f);
-  Pen border_pen(ToColor(kBarBorder), 1.0f);
+  Pen border_pen(ToColor(palette.border), 1.0f);
   graphics.DrawPath(&border_pen, &border_path);
 
   FontFamily yahei(L"Microsoft YaHei UI");
@@ -734,13 +810,13 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
     const bool pressed = static_cast<int>(button_index) == m_pressed_button;
 
     if (active || hovered || pressed) {
-      COLORREF fill = kButtonHover;
+      COLORREF fill = palette.hover;
       if (active) {
-        fill = hovered ? kButtonActiveHover : kButtonActive;
+        fill = hovered ? palette.active_hover : palette.active;
         if (pressed)
-          fill = kButtonActivePressed;
+          fill = palette.active_pressed;
       } else if (pressed) {
-        fill = kButtonPressed;
+        fill = palette.pressed;
       }
       RECT pill = rect;
       pill.left += inset_x;
@@ -754,16 +830,18 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
       }
     }
 
-    COLORREF foreground = kTextNormal;
+    COLORREF foreground = palette.text;
     if (!enabled)
-      foreground = kTextDisabled;
+      foreground = palette.text_disabled;
     else if (active)
-      foreground = kTextActive;
+      foreground = palette.text_active;
 
     if (button.icon == StatusBarIcon::Gear) {
       DrawGear(graphics, rect, foreground);
     } else if (button.icon == StatusBarIcon::Microphone) {
       DrawMicrophone(graphics, rect, foreground);
+    } else if (button.icon == StatusBarIcon::Triangle) {
+      DrawTriangle(graphics, rect, foreground);
     } else if (button.label) {
       const std::wstring label = button.label(m_last_status);
       RectF text_rect(static_cast<REAL>(rect.left),
@@ -921,6 +999,23 @@ LRESULT WeaselStatusBar::HandleMessage(UINT message,
           m_caps_on = caps;
           dirty = true;
         }
+        {
+          // Poll the colour mode and the resolved palette signature.  In
+          // follow mode a theme switch or a status bar settings save repaints
+          // the bar; in default mode the palette stays fixed.
+          const bamboo_statusbar_theme::ColorMode mode =
+              bamboo_statusbar_theme::LoadColorMode(PositionFilePath());
+          const bool follow =
+              mode == bamboo_statusbar_theme::ColorMode::FollowTheme;
+          const unsigned long long signature =
+              bamboo_statusbar_theme::PaletteSignature(
+                  bamboo_statusbar_theme::ResolvePalette(m_ui.style(), mode));
+          if (follow != m_follow_theme || signature != m_theme_signature) {
+            m_follow_theme = follow;
+            m_theme_signature = signature;
+            dirty = true;
+          }
+        }
         const std::vector<std::wstring> hidden =
             LoadHiddenButtons(PositionFilePath());
         if (hidden != m_hidden) {
@@ -943,7 +1038,13 @@ LRESULT WeaselStatusBar::HandleMessage(UINT message,
         if (wparam & PRF_ERASEBKGND) {
           RECT rect = {0};
           GetClientRect(hwnd, &rect);
-          HBRUSH brush = CreateSolidBrush(kBarBackground);
+          const bamboo_statusbar_theme::Palette palette =
+              bamboo_statusbar_theme::ResolvePalette(
+                  m_ui.style(),
+                  m_follow_theme
+                      ? bamboo_statusbar_theme::ColorMode::FollowTheme
+                      : bamboo_statusbar_theme::ColorMode::Default);
+          HBRUSH brush = CreateSolidBrush(palette.background);
           FillRect(dc, &rect, brush);
           DeleteObject(brush);
         }
@@ -1149,6 +1250,24 @@ int WeaselStatusBar::RunDemo() {
 }
 
 int WeaselStatusBar::RunSelfTest() {
+  // This command temporarily edits color_mode/hidden in the status-bar ini and
+  // lets the poll timer repaint.  Never run those writes against a real user
+  // profile: callers must opt into an isolated data root first.
+  wchar_t isolated_root[2] = {0};
+  if (GetEnvironmentVariableW(L"BAMBOOIME_ROOT", isolated_root,
+                              _countof(isolated_root)) == 0) {
+    const std::wstring log_path =
+        EnvString(L"BAMBOOIME_STATUSBAR_SELFTEST_LOG");
+    if (!log_path.empty()) {
+      std::ofstream out(log_path, std::ios::binary | std::ios::trunc);
+      if (out) {
+        out << "FAILED BAMBOOIME_ROOT is required; refusing to modify the real "
+               "user profile\nFAILED\n";
+      }
+    }
+    return 1;
+  }
+
   std::vector<std::string> lines;
   bool ok = true;
   auto check = [&](bool condition, const std::string& name) {
@@ -1157,10 +1276,24 @@ int WeaselStatusBar::RunSelfTest() {
     lines.push_back(std::string(condition ? "PASS " : "FAIL ") + name);
   };
 
+  // The pixel assertions below describe the fixed dark palette.  Force the
+  // documented default mode for the deterministic run and restore the saved
+  // mode when the run finishes.
+  const std::wstring bar_config_path = bamboo_statusbar_theme::ConfigFilePath();
+  wchar_t saved_color_mode[64] = {0};
+  GetPrivateProfileStringW(
+      L"statusbar", L"color_mode", L"", saved_color_mode,
+      static_cast<DWORD>(_countof(saved_color_mode)), bar_config_path.c_str());
+  WritePrivateProfileStringW(L"statusbar", L"color_mode", L"default",
+                             bar_config_path.c_str());
+  WritePrivateProfileStringW(nullptr, nullptr, nullptr,
+                             bar_config_path.c_str());
+
   UI ui;
   WeaselStatusBar bar(ui);
   int settings_calls = 0;
   int voice_calls = 0;
+  int symbols_calls = 0;
   std::string last_option;
   bool last_value = false;
   bool option_called = false;
@@ -1179,8 +1312,9 @@ int WeaselStatusBar::RunSelfTest() {
   });
   bar.SetSettingsHandler([&]() { ++settings_calls; });
   bar.SetVoiceHandler([&]() { ++voice_calls; });
+  bar.SetSymbolsHandler([&]() { ++symbols_calls; });
 
-  check(bar.ButtonCount() == 6, "six default buttons registered");
+  check(bar.ButtonCount() == 7, "seven default buttons registered");
   check(bar.Create(nullptr) != FALSE, "status bar window created");
   bar.RequestRefresh();
   bar.OnActivationChanged(true);
@@ -1206,11 +1340,12 @@ int WeaselStatusBar::RunSelfTest() {
   {
     const auto values = labels();
     const bool caps_on = CapsLockIsOn();
-    check(values.size() == 6 && values[0] == L"中" &&
+    check(values.size() == 7 && values[0] == L"中" &&
               values[1] == (caps_on ? L"CAPS" : L"caps") &&
               values[2] == L"半" && values[3] == L"。，" &&
-              values[4].empty() && values[5].empty(),
-          "default labels are 中/caps/半/。，/mic/gear");
+              values[4].empty() && values[5].empty() &&
+              values[6].empty(),
+          "default labels are 中/caps/半/。，/triangle/mic/gear");
     WeaselStatusBar::ButtonView caps;
     check(find_view(L"caps", caps) && caps.active == caps_on &&
               !bar.InvokeButton(L"caps"),
@@ -1224,24 +1359,99 @@ int WeaselStatusBar::RunSelfTest() {
     check(find_view(L"settings", settings_view) &&
               settings_view.icon == StatusBarIcon::Gear,
           "settings is a gear icon button");
+    WeaselStatusBar::ButtonView symbols_view;
+    check(find_view(L"symbols", symbols_view) &&
+              symbols_view.icon == StatusBarIcon::Triangle &&
+              symbols_view.label.empty() && symbols_view.enabled,
+          "symbols is an enabled triangle icon button");
   }
   check(IsWindowVisible(bar.GetHwnd()) != FALSE,
         "visible after activation with a fresh status");
   {
     const auto ordered = bar.Buttons();
-    const bool mic_at_4 =
-        ordered.size() == 6 && ordered[4].id == L"voice" &&
-        ordered[4].icon == StatusBarIcon::Microphone;
-    const bool gear_at_5 =
-        ordered.size() == 6 && ordered[5].id == L"settings" &&
-        ordered[5].icon == StatusBarIcon::Gear;
-    check(mic_at_4 && gear_at_5,
-          "microphone is registered directly left of the gear");
-    check(bar.m_slot_buttons.size() == 6 &&
+    const bool triangle_at_4 =
+        ordered.size() == 7 && ordered[4].id == L"symbols" &&
+        ordered[4].icon == StatusBarIcon::Triangle;
+    const bool mic_at_5 =
+        ordered.size() == 7 && ordered[5].id == L"voice" &&
+        ordered[5].icon == StatusBarIcon::Microphone;
+    const bool gear_at_6 =
+        ordered.size() == 7 && ordered[6].id == L"settings" &&
+        ordered[6].icon == StatusBarIcon::Gear;
+    check(triangle_at_4 && mic_at_5 && gear_at_6,
+          "triangle, microphone and gear are registered in that order");
+    check(bar.m_slot_buttons.size() == 7 &&
               bar.m_buttons[bar.m_slot_buttons.back()].id == L"settings" &&
               bar.m_buttons[bar.m_slot_buttons[bar.m_slot_buttons.size() - 2]]
-                      .id == L"voice",
-          "gear is the rightmost slot and the microphone sits next to it");
+                      .id == L"voice" &&
+              bar.m_buttons[bar.m_slot_buttons[bar.m_slot_buttons.size() - 3]]
+                      .id == L"symbols",
+          "gear rightmost, microphone left of it, triangle left of the microphone");
+  }
+
+  // ---- n16q visual contract: half gap, narrower bar -------------------------
+  {
+    const int gap =
+        (std::max)(1, static_cast<int>(std::lround(1.0f * bar.m_scale)));
+    bool gaps_ok = bar.m_slot_rects.size() == 7;
+    for (size_t i = 1; i < bar.m_slot_rects.size(); ++i) {
+      if (bar.m_slot_rects[i].left - bar.m_slot_rects[i - 1].right != gap)
+        gaps_ok = false;
+    }
+    check(gaps_ok, "adjacent buttons are separated by the halved gap");
+    if (bar.m_dpi == 96)
+      check(bar.m_width == 262,
+            "status bar width shrinks to 262 px at 96 DPI (was 268)");
+  }
+
+  // Render the bar off-screen and inspect pixels: the triangle must point up
+  // and the microphone glyph must be drawn at 80%.
+  {
+    using namespace Gdiplus;
+    Bitmap bitmap(bar.m_width, bar.m_height, PixelFormat32bppPARGB);
+    Graphics graphics(&bitmap);
+    bar.Draw(graphics, bar.m_width, bar.m_height);
+    graphics.Flush(FlushIntentionSync);
+    auto brightness = [&](int x, int y) {
+      Color c;
+      if (bitmap.GetPixel(x, y, &c) != Ok)
+        return 0;
+      return static_cast<int>(c.GetR()) + c.GetG() + c.GetB();
+    };
+    {
+      const RECT& tri = bar.m_slot_rects[4];
+      const float u = (tri.bottom - tri.top) / 16.0f;
+      const int cx = (tri.left + tri.right) / 2;
+      const int cy = (tri.top + tri.bottom) / 2;
+      // Inside an upward triangle: the top apex and the lower-left corner.
+      const int apex = brightness(cx, cy - static_cast<int>(3.0f * u));
+      const int low_left = brightness(cx - static_cast<int>(2.5f * u),
+                                      cy + static_cast<int>(1.4f * u));
+      // Outside an upward triangle (would be lit by a downward one).
+      const int below = brightness(cx, cy + static_cast<int>(2.6f * u));
+      const int upper_left = brightness(cx - static_cast<int>(2.5f * u),
+                                        cy - static_cast<int>(2.2f * u));
+      check(apex > 300 && low_left > 300 && below < 300 && upper_left < 300,
+            "symbols triangle points up");
+    }
+    {
+      const RECT& mic = bar.m_slot_rects[5];
+      const float u = (mic.bottom - mic.top) / 16.0f;
+      int top = mic.bottom, bottom = mic.top;
+      for (int y = mic.top; y < mic.bottom; ++y) {
+        for (int x = mic.left; x < mic.right; ++x) {
+          if (brightness(x, y) > 300) {
+            top = (std::min)(top, y);
+            bottom = (std::max)(bottom, y);
+          }
+        }
+      }
+      const float height = static_cast<float>(bottom - top + 1);
+      // The pre-n16q glyph spanned 5.9u above and 5.3u below the centre plus a
+      // 1.35u pen = 12.55u.  At 80% that is ~10.04u.
+      check(height >= 9.0f * u && height <= 11.2f * u,
+            "microphone glyph is 80% of its previous size");
+    }
   }
 
   // Exercise the real hit-testing/click path by sending button messages to
@@ -1261,6 +1471,25 @@ int WeaselStatusBar::RunSelfTest() {
     check(find_view(L"ascii", ascii) && ascii.label == L"英" &&
               ascii.active,
           "ascii button shows 英 highlighted");
+    {
+      using namespace Gdiplus;
+      // sample the plain active state: a lingering hover would paint the
+      // lighter "active hover" green instead of the base highlight
+      bar.m_hover_button = -1;
+      bar.m_pressed_button = -1;
+      Bitmap bitmap(bar.m_width, bar.m_height, PixelFormat32bppPARGB);
+      Graphics graphics(&bitmap);
+      bar.Draw(graphics, bar.m_width, bar.m_height);
+      graphics.Flush(FlushIntentionSync);
+      const RECT& slot_rect = bar.m_slot_rects[0];
+      const int inset_x =
+          (std::max)(1, static_cast<int>(std::lround(4.0f * bar.m_scale)));
+      Color c;
+      bitmap.GetPixel(slot_rect.left + inset_x + 2,
+                      (slot_rect.top + slot_rect.bottom) / 2, &c);
+      check(c.GetR() == 76 && c.GetG() == 175 && c.GetB() == 80,
+            "active highlight is tender green RGB(76, 175, 80)");
+    }
     WeaselStatusBar::ButtonView punct;
     check(find_view(L"punct", punct) && punct.label == L",." &&
               !punct.enabled && punct.active,
@@ -1299,6 +1528,8 @@ int WeaselStatusBar::RunSelfTest() {
         "gear invokes the settings handler");
   check(bar.InvokeButton(L"voice") && voice_calls == 1,
         "microphone invokes the voice toggle handler");
+  check(bar.InvokeButton(L"symbols") && symbols_calls == 1,
+        "triangle invokes the symbols handler");
 
   bar.OnActivationChanged(false);
   PumpMessages();
@@ -1320,7 +1551,7 @@ int WeaselStatusBar::RunSelfTest() {
         "visible after maintenance mode ends");
 
   bar.UnregisterButton(L"full_shape");
-  check(bar.ButtonCount() == 5, "button unregister removes an existing button");
+  check(bar.ButtonCount() == 6, "button unregister removes an existing button");
   {
     bool found_removed = false;
     for (const auto& button : bar.Buttons())
@@ -1333,11 +1564,11 @@ int WeaselStatusBar::RunSelfTest() {
   extra.label = [](const Status&) -> std::wstring { return L"增"; };
   extra.click = [&extra_calls]() { ++extra_calls; };
   bar.RegisterButton(std::move(extra));
-  check(bar.ButtonCount() == 6 && bar.InvokeButton(L"extra") &&
+  check(bar.ButtonCount() == 7 && bar.InvokeButton(L"extra") &&
             extra_calls == 1,
         "new button can be registered and invoked");
   bar.UnregisterButton(L"extra");
-  check(bar.ButtonCount() == 5, "registered extra button can be removed");
+  check(bar.ButtonCount() == 6, "registered extra button can be removed");
 
   // End-to-end settings contract: another process writes [statusbar] hidden
   // in the shared ini.  The timer must reread it, drop the slot, ignore its
@@ -1356,13 +1587,14 @@ int WeaselStatusBar::RunSelfTest() {
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     WeaselStatusBar::ButtonView ascii_view;
-    // full_shape was unregistered above, so five buttons remain in the
-    // registry; hiding ascii leaves four slots (caps, punct, voice, settings).
+    // full_shape was unregistered above, so six buttons remain in the
+    // registry; hiding ascii leaves five slots (caps, punct, triangle, voice,
+    // settings).
     check(find_view(L"ascii", ascii_view) && !ascii_view.visible &&
-              bar.m_slot_rects.size() == 4 && !bar.InvokeButton(L"ascii"),
+              bar.m_slot_rects.size() == 5 && !bar.InvokeButton(L"ascii"),
           "hidden ascii button leaves the layout and ignores clicks");
 
-    save_hidden(L"ascii,caps,full_shape,punct,voice,settings");
+    save_hidden(L"ascii,caps,full_shape,punct,symbols,voice,settings");
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     check(bar.m_slot_rects.empty() && !IsWindowVisible(bar.GetHwnd()),
@@ -1371,8 +1603,222 @@ int WeaselStatusBar::RunSelfTest() {
     save_hidden(original[0] ? original : nullptr);
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
-    check(bar.m_slot_rects.size() == 5 && IsWindowVisible(bar.GetHwnd()),
+    check(bar.m_slot_rects.size() == 6 && IsWindowVisible(bar.GetHwnd()),
           "restoring hidden config restores slots and visibility");
+  }
+
+  // ---- palette mode contract and live refresh -------------------------------
+  {
+    using namespace bamboo_statusbar_theme;
+    const Palette fixed = DefaultPalette();
+    check(fixed.background == RGB(35, 35, 39) &&
+              fixed.border == RGB(72, 72, 79) &&
+              fixed.hover == RGB(58, 58, 64) &&
+              fixed.pressed == RGB(75, 75, 82) &&
+              fixed.active == RGB(76, 175, 80) &&
+              fixed.active_hover == RGB(102, 187, 106) &&
+              fixed.active_pressed == RGB(56, 142, 60) &&
+              fixed.text == RGB(232, 232, 236) &&
+              fixed.text_active == RGB(255, 255, 255) &&
+              fixed.text_disabled == RGB(126, 126, 134) &&
+              fixed.popup.back == RGB(35, 35, 39) &&
+              fixed.popup.key_bg == RGB(47, 47, 53) &&
+              fixed.popup.text == RGB(255, 255, 255) &&
+              fixed.popup.key_text == RGB(255, 255, 255) &&
+              fixed.popup.sub == RGB(166, 166, 174) &&
+              fixed.popup.key_sub == RGB(166, 166, 174) &&
+              fixed.popup.accent == RGB(76, 175, 80),
+          "default palette equals the fixed n16q dark appearance");
+
+    UIStyle dark;
+    dark.back_color = 0xff1c1818;              // RGB(24, 24, 28)
+    dark.candidate_text_color = 0xfff0f0f0;    // RGB(240, 240, 240)
+    dark.candidate_back_color = 0xff303030;    // RGB(48, 48, 48)
+    dark.hilited_candidate_back_color = 0xff5080d0;  // RGB(208, 128, 80)
+    dark.hilited_candidate_text_color = 0xff102030;  // RGB(48, 32, 16)
+    dark.hilited_back_color = 0xff00ff00;
+    dark.hilited_text_color = 0xffff0000;
+    const Palette d = FollowThemePalette(dark);
+    check(d.background == RGB(24, 24, 28) && d.text == RGB(240, 240, 240) &&
+              d.active == RGB(208, 128, 80) &&
+              d.text_active == RGB(48, 32, 16) &&
+              d.popup.key_bg == RGB(48, 48, 48) &&
+              d.popup.back == d.background && d.popup.text == d.text,
+          "follow palette maps candidate background, text and highlight fields");
+    check(d.border != d.background && d.hover != d.background &&
+              d.pressed != d.hover && d.active_hover != d.active &&
+              d.active_pressed != d.active &&
+              Contrast(d.background, d.text) >= 4.5 &&
+              Contrast(d.hover, d.text) >= 4.5 &&
+              Contrast(d.pressed, d.text) >= 4.5 &&
+              Contrast(d.active, d.text_active) >= 4.5 &&
+              Contrast(d.active_hover, d.text_active) >= 4.5 &&
+              Contrast(d.active_pressed, d.text_active) >= 4.5 &&
+              Contrast(d.popup.key_bg, d.popup.key_text) >= 4.5 &&
+              Contrast(d.popup.back, d.popup.sub) >= 3.0 &&
+              Contrast(d.popup.key_bg, d.popup.key_sub) >= 3.0 &&
+              Contrast(d.popup.back, d.popup.accent) >= 4.5 &&
+              Contrast(d.popup.key_bg, d.popup.accent) >= 4.5,
+          "follow palette derives interaction states and keeps readable contrast");
+    const COLORREF light_state =
+        StateFill(RGB(255, 255, 255), RGB(0, 0, 0), 0.12, 4.5);
+    const COLORREF accent_fallback =
+        AccentOn(RGB(255, 255, 255), RGB(255, 255, 255), RGB(224, 224, 224),
+                 4.5);
+    check(light_state == RGB(224, 224, 224) &&
+              Contrast(RGB(255, 255, 255), accent_fallback) >= 4.5 &&
+              Contrast(RGB(224, 224, 224), accent_fallback) >= 4.5,
+          "derived state and accent fallbacks stay readable on their surfaces");
+    const COLORREF opposing_accent =
+        AccentOn(RGB(128, 128, 128), RGB(255, 255, 255), RGB(0, 0, 0), 4.5);
+    check(Contrast(RGB(255, 255, 255), opposing_accent) >= 4.5 &&
+              Contrast(RGB(0, 0, 0), opposing_accent) >= 4.5,
+          "accent fallback stays readable on opposing popup surfaces");
+    check(ResolvePalette(dark, ColorMode::Default) == fixed &&
+              FollowThemePalette(dark) == d &&
+              PaletteSignature(FollowThemePalette(dark)) ==
+                  PaletteSignature(d),
+          "default mode ignores the active theme and palette signature is stable");
+    check(LoadColorMode(std::wstring()) == ColorMode::Default &&
+              ParseColorMode(L"follow_theme") == ColorMode::FollowTheme &&
+              ParseColorMode(L" FOLLOW-THEME ") == ColorMode::FollowTheme &&
+              ParseColorMode(L"theme") == ColorMode::FollowTheme &&
+              ParseColorMode(L"default") == ColorMode::Default &&
+              ParseColorMode(L"") == ColorMode::Default &&
+              ParseColorMode(L"unknown") == ColorMode::Default,
+          "color_mode parser accepts follow_theme and defaults to the fixed style");
+
+    UIStyle light;
+    light.back_color = 0xfffafafa;            // RGB(250, 250, 250)
+    light.candidate_text_color = 0xff1c1c1c;  // RGB(28, 28, 28)
+    light.hilited_candidate_back_color = 0xffe8b0a0;  // RGB(160, 176, 232)
+    light.hilited_candidate_text_color = 0xff101010;  // RGB(16, 16, 16)
+    const Palette l = FollowThemePalette(light);
+    check(l.background == RGB(250, 250, 250) && l.text == RGB(28, 28, 28) &&
+              Luminance(l.background) > 0.8 && Luminance(l.text) < 0.05 &&
+              l.popup.key_bg != l.popup.back &&
+              Contrast(l.background, l.text) >= 4.5 &&
+              Contrast(l.active, l.text_active) >= 4.5 &&
+              Contrast(l.popup.back, l.popup.sub) >= 3.0 &&
+              Contrast(l.popup.key_bg, l.popup.key_sub) >= 3.0,
+          "follow palette supports light themes with derived surfaces");
+
+    UIStyle transparent;
+    transparent.back_color = 0x00ffffff;      // fully transparent background
+    transparent.text_color = 0xffffffff;      // opaque white candidates text
+    const Palette t = FollowThemePalette(transparent);
+    check(t.background == RGB(24, 24, 28) &&
+              t.background != RGB(255, 255, 255) &&
+              t.text == RGB(255, 255, 255) &&
+              Contrast(t.background, t.text) >= 4.5 &&
+              Contrast(t.popup.key_bg, t.popup.key_text) >= 4.5,
+          "transparent background falls back to an opaque readable surface");
+
+    UIStyle low;
+    low.back_color = 0xffffffff;              // white
+    low.candidate_text_color = 0x00f0f0f0;    // transparent text field
+    low.hilited_candidate_back_color = 0x00ffffff;
+    low.comment_text_color = 0x00ffffff;
+    const Palette w = FollowThemePalette(low);
+    check(w.background == RGB(255, 255, 255) && w.text == RGB(0, 0, 0) &&
+              Contrast(w.background, w.text) >= 4.5 &&
+              Contrast(w.active, w.text_active) >= 4.5 &&
+              Contrast(w.popup.back, w.popup.sub) >= 3.0 &&
+              Contrast(w.popup.key_bg, w.popup.key_sub) >= 3.0 &&
+              w.active != w.background,
+          "missing colours on a light theme fall back to readable dark text");
+
+    UIStyle weak;
+    weak.back_color = 0xffd2d2d2;              // RGB(210, 210, 210)
+    weak.candidate_text_color = 0xffc8c8c8;    // RGB(200, 200, 200)
+    weak.hilited_candidate_back_color = 0xffd0d0d0;
+    weak.hilited_candidate_text_color = 0xffd0d0d0;
+    const Palette p = FollowThemePalette(weak);
+    check(Contrast(p.background, p.text) >= 4.5 &&
+              Contrast(p.active, p.text_active) >= 4.5 &&
+              Contrast(p.active, p.background) >= 1.25,
+          "low-contrast opaque colours are corrected against the surface");
+
+    UIStyle split_surfaces;
+    split_surfaces.back_color = 0xff000000;            // opaque black
+    split_surfaces.candidate_back_color = 0xffffffff;  // opaque white
+    split_surfaces.candidate_text_color = 0xffffffff;  // opaque white
+    split_surfaces.comment_text_color = 0xffffffff;    // opaque white
+    const Palette split = FollowThemePalette(split_surfaces);
+    check(split.popup.key_bg == RGB(255, 255, 255) &&
+              Contrast(split.popup.back, split.popup.sub) >= 3.0 &&
+              Contrast(split.popup.key_bg, split.popup.key_sub) >= 3.0 &&
+              split.popup.key_sub != split.popup.sub,
+          "secondary text remains readable on both popup surfaces");
+
+    const std::wstring config_path = bar.PositionFilePath();
+    auto save_mode = [&config_path](const wchar_t* value) {
+      WritePrivateProfileStringW(L"statusbar", L"color_mode", value,
+                                 config_path.c_str());
+      WritePrivateProfileStringW(nullptr, nullptr, nullptr,
+                                 config_path.c_str());
+    };
+    auto sample_bar = [&bar]() {
+      using namespace Gdiplus;
+      bar.m_hover_button = -1;
+      bar.m_pressed_button = -1;
+      Bitmap bitmap(bar.m_width, bar.m_height, PixelFormat32bppPARGB);
+      Graphics graphics(&bitmap);
+      bar.Draw(graphics, bar.m_width, bar.m_height);
+      graphics.Flush(FlushIntentionSync);
+      const RECT& slot = bar.m_slot_rects[0];
+      const int inset_x =
+          (std::max)(1, static_cast<int>(std::lround(4.0f * bar.m_scale)));
+      Color c;
+      bitmap.GetPixel(slot.left + inset_x + 2,
+                      (slot.top + slot.bottom) / 2, &c);
+      return c;
+    };
+    const UIStyle original_style = ui.style();
+
+    save_mode(L"follow_theme");
+    ui.style() = dark;
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      const Gdiplus::Color c = sample_bar();
+      check(bar.m_follow_theme &&
+                bar.m_theme_signature ==
+                    PaletteSignature(FollowThemePalette(ui.style())),
+            "status bar poll reloads follow mode and tracks a dark theme");
+      check(c.GetR() == 24 && c.GetG() == 24 && c.GetB() == 28,
+            "follow mode paints the status bar with the theme background");
+    }
+
+    ui.style() = light;
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      const Gdiplus::Color c = sample_bar();
+      check(bar.m_follow_theme &&
+                bar.m_theme_signature ==
+                    PaletteSignature(FollowThemePalette(ui.style())),
+            "status bar poll tracks a light theme while following");
+      check(c.GetR() == 250 && c.GetG() == 250 && c.GetB() == 250,
+            "follow mode paints the status bar with the light theme background");
+    }
+
+    save_mode(L"default");
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      const Gdiplus::Color c = sample_bar();
+      check(!bar.m_follow_theme &&
+                bar.m_theme_signature == PaletteSignature(DefaultPalette()),
+            "status bar poll returns to the fixed palette in default mode");
+      check(c.GetR() == 35 && c.GetG() == 35 && c.GetB() == 39,
+            "default mode paints the fixed RGB(35, 35, 39) background");
+    }
+
+    save_mode(saved_color_mode[0] ? saved_color_mode : nullptr);
+    ui.style() = original_style;
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
   }
   bar.Destroy();
   check(bar.GetHwnd() == nullptr, "destroy clears the window handle");

@@ -27,8 +27,10 @@ class PipeChannelBase {
  protected:
   /* To ensure connection before operation */
   bool _Ensure();
-  /* Connect pipe as client */
-  HANDLE _Connect(const wchar_t* name);
+  /* Connect pipe as client; timeout_ms applies only while the pipe is busy. */
+  HANDLE _Connect(const wchar_t* name,
+                  DWORD timeout_ms = 1500,
+                  bool* pipe_busy = nullptr);
   /* To reconnect message pipe */
   void _Reconnect();
   /* Try to connect for one time */
@@ -93,9 +95,33 @@ class PipeChannel : public PipeChannelBase {
   /* Common pipe operations */
 
   bool Connect() { return _Ensure(); }
+  // On failure, *pipe_busy distinguishes a live server whose instances are
+  // all busy from a pipe that does not exist (or could not be opened).
+  bool Connect(DWORD timeout_ms, bool* pipe_busy = nullptr) {
+    if (pipe_busy)
+      *pipe_busy = false;
+    try {
+      HANDLE* phandle = _GetPipeHandle();
+      if (_Invalid(*phandle)) {
+        *phandle = _Connect(pname.c_str(), timeout_ms, pipe_busy);
+      }
+      return !_Invalid(*phandle);
+    } catch (...) {
+      return false;
+    }
+  }
   bool Connected() const {
     HANDLE* phandle = _GetPipeHandle();
     return !_Invalid(*phandle);
+  }
+  // Non-blocking liveness check. A closed server handle makes PeekNamedPipe
+  // fail, so a stale connection is not mistaken for a live one.
+  bool ServerAlive() const {
+    HANDLE* phandle = _GetPipeHandle();
+    if (_Invalid(*phandle))
+      return false;
+    DWORD available = 0;
+    return ::PeekNamedPipe(*phandle, NULL, 0, NULL, &available, NULL) != FALSE;
   }
   void Disconnect() {
     HANDLE* phandle = _GetPipeHandle();

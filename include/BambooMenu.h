@@ -61,6 +61,7 @@ enum class Icon {
   Exit,           // quit
   InputZh,        // "中" badge
   InputEn,        // "A" badge
+  Screenshot,     // screenshot (camera frame)
 };
 
 struct MenuState {
@@ -183,6 +184,8 @@ inline std::vector<Row> BuildRows(const MenuState& state) {
                              L"语音输入（开始 / 结束）",
                              L"語音輸入（開始 / 結束）",
                              L"Voice input (start / stop)", lang));
+  rows.push_back(MakeCommand(ID_WEASELTRAY_SCREENSHOT, Icon::Screenshot,
+                             L"截图", L"截圖", L"Screenshot", lang));
 
   sep();
   rows.push_back(MakeCommand(ID_WEASELTRAY_SETTINGS, Icon::Settings,
@@ -460,6 +463,17 @@ inline void DrawGlyph(Gdiplus::Graphics& g, Icon icon, COLORREF color, float px)
       g.DrawArc(&pen, 3.8f, 4.6f, 8.4f, 8.2f, 0.0f, 180.0f);
       g.DrawLine(&pen, 8.0f, 12.8f, 8.0f, 14.4f);
       g.DrawLine(&pen, 5.6f, 14.4f, 10.4f, 14.4f);
+      break;
+    }
+    case Icon::Screenshot: {
+      // Camera: body, lens ring and a small viewfinder bump.
+      GraphicsPath body;
+      AddRoundRect(body, 1.8f, 4.6f, 12.4f, 8.4f, 2.0f);
+      g.DrawPath(&pen, &body);
+      g.DrawEllipse(&pen, 5.4f, 6.4f, 5.2f, 5.2f);
+      g.DrawLine(&pen, 5.2f, 4.6f, 6.2f, 2.8f);
+      g.DrawLine(&pen, 6.2f, 2.8f, 9.8f, 2.8f);
+      g.DrawLine(&pen, 9.8f, 2.8f, 10.8f, 4.6f);
       break;
     }
     case Icon::Settings: {

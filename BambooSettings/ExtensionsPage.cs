@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -12,7 +12,7 @@ namespace BambooIME
     {
         public ExtensionsPage(MainForm form) : base(form)
         {
-            HeroPanel hero = new HeroPanel(P, "扩展功能", "语音输入、输入回退、AI 助手、快捷动作已接入；截图、外语学习、文曲星等能力正在路上。");
+            HeroPanel hero = new HeroPanel(P, "扩展功能", "语音输入、输入回退、AI 助手、快捷动作、手写板、剪贴板、截图已接入；外语学习等能力正在路上。");
             hero.Width = 700;
             Stack.Controls.Add(hero);
 
@@ -21,7 +21,10 @@ namespace BambooIME
                 { "语音输入", "离线 Sherpa 流式识别 · 全局热键 · 状态条麦克风入口", "打开语音设置", "13" },
                 { "输入回退", "打个触发码回退刚上屏的文字 · 候选与语音上屏均可回退", "打开回退设置", "14" },
                 { "AI 助手", "组合键请 AI 翻译、润色、扩写 · 回复直接写回光标", "打开 AI 设置", "15" },
-                { "快捷动作", "拼写中键入触发码 · 撤销、复制、删行、移动光标、搜索与 AI 模式", "打开动作设置", "16" }
+                { "快捷动作", "拼写中键入触发码 · 撤销、复制、删行、移动光标、搜索与 AI 模式", "打开动作设置", "16" },
+                { "手写板", "离线手写识别 · 托盘小三角唤出 · 停顿、候选数、拼音、笔宽", "打开手写板设置", "17" },
+                { "剪贴板", "历史记录 · 托盘小三角唤出 · 搜索收藏多选 · 脱敏显示", "打开剪贴板设置", "18" },
+                { "截图", "框选屏幕区域 · 复制到剪贴板或保存 PNG · 托盘/小三角菜单唤出", "打开截图设置", "19" }
             };
             CardPanel liveCard = NewCard(70 + live.GetLength(0) * 64);
             AddLabel(liveCard, "已接入", 12f, true, P.Text, 24, 18);
@@ -39,7 +42,6 @@ namespace BambooIME
 
             string[,] planned =
             {
-                { "截图", "框选屏幕区域后 OCR 或保存到剪贴板，作为输入法的辅助入口。" },
                 { "外语学习", "在候选窗或独立面板里复习生词，与用户词典联动。" },
                 { "文曲星", "经典词典检索界面，按拼音、笔画或释义反查。" }
             };
