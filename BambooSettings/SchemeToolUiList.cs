@@ -283,10 +283,10 @@ namespace BambooIME
         {
             if (all || some)
             {
-                Color boxFill = selectable ? _p.Accent : SchemeUiKit.Mix(_p.Muted, _p.Surface, 0.45);
+                Color boxFill = selectable ? _p.ButtonBg : SchemeUiKit.Mix(_p.Muted, _p.Surface, 0.45);
                 if (!en) boxFill = SchemeUiKit.Mix(boxFill, _p.Surface, 0.45);
                 SchemeUiKit.FillRound(g, boxFill, box, 4f);
-                Color ink = selectable && en ? _p.OnAccent : _p.Surface;
+                Color ink = selectable && en ? _p.ButtonText : _p.Surface;
                 if (some)
                 {
                     // indeterminate: a short dash instead of the tick

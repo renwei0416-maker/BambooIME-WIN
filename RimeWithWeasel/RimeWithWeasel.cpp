@@ -8,6 +8,7 @@
 #include <BambooAiHttp.h>
 #include <BambooDiag.h>
 #include <BambooInject.h>
+#include <BambooStats.h>
 #include <shellapi.h>
 
 #include <filesystem>
@@ -307,6 +308,10 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
+  // BambooIME n27: count only keys Rime actually accepted. Releases and
+  // ctrl/alt/win shortcuts are filtered inside the statistics engine.
+  weasel::bamboo::stats::GlobalEngine().RecordRimeKey(
+      keyEvent.keycode, keyEvent.mask, !!handled);
   // vim_mode when keydown only
   if (!handled && !(keyEvent.mask & ibus::Modifier::RELEASE_MASK)) {
     bool isVimBackInCommandMode =
@@ -811,6 +816,21 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
       m_bamboo_ledger.Record(u8tow(commit.text));
     }
+    // Statistics need the active schema, which is not part of RimeCommit.
+    // Query it before freeing the commit; a missing status is recorded as
+    // "unknown" rather than dropping the committed characters.
+    std::string stats_schema_id;
+    std::string stats_schema_name;
+    RIME_STRUCT(RimeStatus, stats_status);
+    if (rime_api->get_status(session_id, &stats_status)) {
+      if (stats_status.schema_id)
+        stats_schema_id = stats_status.schema_id;
+      if (stats_status.schema_name)
+        stats_schema_name = stats_status.schema_name;
+      rime_api->free_status(&stats_status);
+    }
+    weasel::bamboo::stats::GlobalEngine().RecordRimeCommit(
+        commit.text, stats_schema_id, stats_schema_name);
     rime_api->free_commit(&commit);
   }
 
@@ -1515,6 +1535,8 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
     if (schema_id != m_last_schema_id) {
       session_status.__synced = false;
       m_last_schema_id = schema_id;
+      weasel::bamboo::stats::GlobalEngine().MarkSchemaUsed(
+          schema_id, status.schema_name ? status.schema_name : "");
       if (schema_id != ".default") {  // don't load for schema select menu
         bool inline_preedit = session_status.style.inline_preedit;
         _LoadSchemaSpecificSettings(ipc_id, schema_id);
@@ -1683,6 +1705,7 @@ void RimeWithWeaselHandler::BambooRecord(LPWSTR buffer) {
     std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
     m_bamboo_ledger.Record(text);
     LOG(INFO) << "bamboo external record: units=" << text.size();
+    weasel::bamboo::stats::GlobalEngine().RecordVoice(text);
   }
 }
 

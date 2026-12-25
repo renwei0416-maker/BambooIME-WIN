@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("BambooIME")]
 [assembly: AssemblyProduct("BambooIME 苍竹输入法")]
 [assembly: AssemblyCopyright("Copyright © BambooIME contributors; Rime/Weasel © Rime contributors (GPLv3)")]
-[assembly: AssemblyVersion("0.0.2.0")]
-[assembly: AssemblyFileVersion("0.0.2.0")]
+[assembly: AssemblyVersion("0.0.3.0")]
+[assembly: AssemblyFileVersion("0.0.3.0")]
 
 namespace BambooIME
 {
@@ -43,7 +43,7 @@ namespace BambooIME
                 else if (arg.StartsWith("/page=", StringComparison.OrdinalIgnoreCase))
                     pageValue = arg.Substring("/page=".Length);
                 int parsed;
-            if (pageValue != null && int.TryParse(pageValue, out parsed) && parsed >= 0 && parsed <= 19 && parsed != 7)
+            if (pageValue != null && int.TryParse(pageValue, out parsed) && parsed >= 0 && parsed <= Pages.LastIndex && parsed != 7)
                 {
                     startPage = parsed;
                     pageSet = true;

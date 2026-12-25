@@ -177,9 +177,6 @@ namespace BambooIME
             _loading = true;
             _settings = VoiceSettings.Load();
 
-            HeroPanel hero = new HeroPanel(P, "语音输入", "用声音代替打字：Sherpa 离线流式识别，或豆包在线识别；支持整段上屏与直接上屏。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 识别引擎 ──────────────────────────────────────────────
             CardPanel engine = NewCard(330);

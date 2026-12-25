@@ -65,9 +65,6 @@ namespace BambooIME
             _config = ExtConfig.Load();
             foreach (ExtConfig.AiModeConfig m in _config.AiModes) _modes.Add(m.Clone());
 
-            HeroPanel hero = new HeroPanel(P, "AI 助手", "把刚打的字或剪贴板里的文字交给 AI：翻译、润色、扩写、回复，结果直接写回光标处。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 启用开关 ──────────────────────────────────────────────
             CardPanel enable = NewCard(150);

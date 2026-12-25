@@ -492,6 +492,7 @@
     <ClCompile Include="SystemTraySDK.cpp" />
     <ClCompile Include="WeaselServer.cpp" />
     <ClCompile Include="BambooIpcSelfTest.cpp" />
+    <ClCompile Include="BambooStats.cpp" />
     <ClCompile Include="WeaselServerApp.cpp" />
     <ClCompile Include="WeaselService.cpp" />
     <ClCompile Include="WeaselTrayIcon.cpp" />
@@ -533,6 +534,7 @@
     <ClInclude Include="ScreenshotCapture.h" />
     <ClInclude Include="ScreenshotOverlay.h" />
     <ClInclude Include="BambooIpcSelfTest.h" />
+    <ClInclude Include="..\include\BambooStats.h" />
     <ClInclude Include="SymbolPagesData.h" />
   </ItemGroup>
   <ItemGroup>

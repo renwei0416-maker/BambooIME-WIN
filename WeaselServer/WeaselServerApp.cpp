@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "WeaselServerApp.h"
+#include <BambooStats.h>
 #include <filesystem>
 
 WeaselServerApp::WeaselServerApp()
@@ -26,21 +27,25 @@ WeaselServerApp::WeaselServerApp()
   weasel::TriangleMenu::Item symbol_panel_item;
   symbol_panel_item.id = L"symbol_panel";
   symbol_panel_item.label = L"符号面板";
+  symbol_panel_item.icon = weasel::TriangleMenu::MenuIcon::Symbols;
   symbol_panel_item.invoke = [this]() { ShowSymbolPanel(); };
   triangle_menu.RegisterItem(std::move(symbol_panel_item));
   weasel::TriangleMenu::Item handwriting_item;
   handwriting_item.id = L"handwriting";
   handwriting_item.label = L"手写板";
+  handwriting_item.icon = weasel::TriangleMenu::MenuIcon::Handwriting;
   handwriting_item.invoke = [this]() { ShowHandwritingPanel(); };
   triangle_menu.RegisterItem(std::move(handwriting_item));
   weasel::TriangleMenu::Item clipboard_item;
   clipboard_item.id = L"clipboard";
   clipboard_item.label = L"剪贴板";
+  clipboard_item.icon = weasel::TriangleMenu::MenuIcon::Clipboard;
   clipboard_item.invoke = [this]() { ShowClipboardPanel(); };
   triangle_menu.RegisterItem(std::move(clipboard_item));
   weasel::TriangleMenu::Item screenshot_item;
   screenshot_item.id = L"screenshot";
   screenshot_item.label = L"截图";
+  screenshot_item.icon = weasel::TriangleMenu::MenuIcon::Screenshot;
   screenshot_item.invoke = [this]() { ShowScreenshot(); };
   triangle_menu.RegisterItem(std::move(screenshot_item));
   SetupMenuHandlers();
@@ -117,6 +122,8 @@ int WeaselServerApp::Run() {
   LOG(INFO) << "initializing Rime handler";
   m_handler->Initialize();
   LOG(INFO) << "Rime handler initialized";
+  if (!weasel::bamboo::stats::StartStatsServer())
+    LOG(ERROR) << "failed to start local statistics pipe";
 
   LOG(INFO) << "creating tray icon";
   if (!tray_icon.Create(m_server.GetHWnd()))
@@ -134,6 +141,7 @@ int WeaselServerApp::Run() {
   LOG(INFO) << "IPC message loop returned: " << ret;
 
   StopVoiceHelper();
+  weasel::bamboo::stats::StopStatsServer();
   screenshot_overlay.Destroy();
   clipboard_panel.Destroy();
   handwriting_panel.Destroy();

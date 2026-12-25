@@ -12,9 +12,6 @@ namespace BambooIME
     {
         public ExtensionsPage(MainForm form) : base(form)
         {
-            HeroPanel hero = new HeroPanel(P, "扩展功能", "语音输入、输入回退、AI 助手、快捷动作、手写板、剪贴板、截图已接入；外语学习等能力正在路上。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             string[,] live =
             {

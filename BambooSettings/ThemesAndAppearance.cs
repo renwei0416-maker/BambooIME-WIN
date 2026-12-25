@@ -249,9 +249,9 @@ namespace BambooIME
     // ============================================================================================
     internal sealed class SchemeCard : CardPanel
     {
-        // 配色卡片：预览 144 + 状态行 + “跟随系统深浅色”勾选行 + 按钮行，固定行位置由 64+PreviewHeight 推导。
-        public const int CardHeight = 308;
-        public const int PreviewHeight = 144;
+        // n25 两列配色卡：迷你候选预览 + 名称/ID/状态 + “根据系统配色自动切换深浅”勾选（仅成对配色可见）+ “启用配色/⋯”按钮行。
+        public const int CardHeight = 270;
+        public const int PreviewHeight = 124;
 
         public readonly string SchemeId;
         public readonly ThemePreview Preview;
@@ -259,89 +259,95 @@ namespace BambooIME
         private readonly Palette _p;
         private readonly Label _name, _id, _badge, _state;
         private readonly FlowLayoutPanel _buttons;
+        private readonly GhostButton _btnEnable, _btnMore;
+        private readonly ContextMenuStrip _moreMenu;
         private readonly Action<string> _onSelect;
-        private readonly Action<string, bool> _onAutoChanged;
+        private readonly Action<string, bool> _onEnable;
         private readonly string _role;
-        private bool _syncing;
+        private readonly string _displayName;
+        private bool _pairAvailable;
 
         public SchemeCard(Palette p, string schemeId, string displayName, string author, string role,
-            Action<string> onSelect, EventHandler onUse, Action<string, bool> onAutoChanged, EventHandler onEdit, EventHandler onCopy, EventHandler onDelete)
+            Action<string> onSelect, Action<string, bool> onEnable, EventHandler onEdit, EventHandler onCopy, EventHandler onDelete)
             : base(p, 0)
         {
             _p = p;
             SchemeId = schemeId ?? "";
             _role = role ?? "";
+            _displayName = string.IsNullOrEmpty(displayName) ? SchemeId : displayName;
             _onSelect = onSelect;
-            _onAutoChanged = onAutoChanged;
-            Radius = 14;
+            _onEnable = onEnable;
+            Radius = 8;
             Margin = new Padding(0);
             DoubleBuffered = true;
 
             _name = new Label
             {
-                Text = string.IsNullOrEmpty(displayName) ? SchemeId : displayName, AutoSize = false, AutoEllipsis = true,
-                Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold), ForeColor = p.Text, BackColor = p.Surface,
+                Text = _displayName, AutoSize = false, AutoEllipsis = true,
+                Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold), ForeColor = p.Text, BackColor = p.Surface,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             _badge = new Label
             {
                 Text = _role == "light" ? "浅色" : (_role == "dark" ? "深色" : "通用"), AutoSize = false, TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold), ForeColor = p.Accent,
-                BackColor = UiKit.Blend(p.Surface, p.Accent, 0.16), Size = new Size(46, 22)
+                Font = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold), ForeColor = p.Accent,
+                BackColor = UiKit.Blend(p.Surface, p.Accent, 0.14), Size = new Size(40, 18)
             };
             _id = new Label
             {
                 Text = SchemeId + (string.IsNullOrEmpty(author) ? "" : "  ·  " + author), AutoSize = false, AutoEllipsis = true,
-                Font = new Font("Consolas", 8.5f), ForeColor = p.Muted, BackColor = p.Surface, TextAlign = ContentAlignment.MiddleLeft
+                Font = new Font("Consolas", 7.5f), ForeColor = p.Muted, BackColor = p.Surface, TextAlign = ContentAlignment.MiddleLeft
             };
-            Preview = new ThemePreview(p) { Location = new Point(12, 64), Size = new Size(320, PreviewHeight) };
+            Preview = new ThemePreview(p) { Location = new Point(12, 12), Size = new Size(320, PreviewHeight), BackColor = p.SurfaceAlt };
             Preview.Click += delegate { if (_onSelect != null) _onSelect(SchemeId); };
             _state = new Label
             {
-                Text = "", AutoSize = false, AutoEllipsis = true, Font = new Font("Microsoft YaHei UI", 8.5f),
+                Text = "", AutoSize = false, AutoEllipsis = true, Font = new Font("Microsoft YaHei UI", 8.3f),
                 ForeColor = p.Accent, BackColor = p.Surface, TextAlign = ContentAlignment.MiddleLeft
             };
-            _buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = p.Surface, Margin = new Padding(0), Padding = new Padding(0) };
             AutoCheck = new CheckBox
             {
-                Text = "根据系统深浅色模式自动切换", AutoSize = false, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
-                Font = new Font("Microsoft YaHei UI", 8.5f), ForeColor = p.Text, BackColor = p.Surface,
-                TextAlign = ContentAlignment.MiddleLeft, TabStop = false,
-                AccessibleName = "根据系统深浅色模式自动切换 " + (string.IsNullOrEmpty(displayName) ? schemeId : displayName)
+                Text = "根据系统配色自动切换深浅", AutoSize = false, Visible = false, FlatStyle = FlatStyle.Flat,
+                Font = new Font("Microsoft YaHei UI", 8.4f), ForeColor = p.Text, BackColor = p.Surface,
+                TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0), Padding = new Padding(0), TabStop = false,
+                AccessibleName = "根据系统配色自动切换深浅 " + _displayName
             };
-            AutoCheck.CheckedChanged += delegate
+            AutoCheck.FlatAppearance.BorderColor = p.Border;
+            _buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = p.Surface, Margin = new Padding(0), Padding = new Padding(0) };
+            _btnEnable = ActionButton("启用配色");
+            _btnEnable.AccessibleName = "启用配色 " + _displayName;
+            _btnEnable.Click += delegate { if (_onEnable != null) _onEnable(SchemeId, _pairAvailable && AutoCheck.Checked); };
+            _btnMore = ActionButton("⋯");
+            _btnMore.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            _btnMore.Padding = new Padding(2, 0, 2, 0);
+            _btnMore.Size = new Size(28, 28);
+            _btnMore.TabStop = false;
+            _btnMore.AccessibleName = "更多操作 " + _displayName;
+            _moreMenu = new ContextMenuStrip();
+            _moreMenu.Items.Add("编辑配色…", null, delegate { if (onEdit != null) onEdit(_btnMore, EventArgs.Empty); });
+            _moreMenu.Items.Add("复制配色…", null, delegate { if (onCopy != null) onCopy(_btnMore, EventArgs.Empty); });
+            _moreMenu.Items.Add(new ToolStripSeparator());
+            _moreMenu.Items.Add("删除配色…", null, delegate { if (onDelete != null) onDelete(_btnMore, EventArgs.Empty); });
+            _btnMore.Click += delegate
             {
-                if (_syncing) return;
-                if (_onAutoChanged != null) _onAutoChanged(SchemeId, AutoCheck.Checked);
+                try { _moreMenu.Show(_btnMore, new Point(0, _btnMore.Height)); } catch { }
             };
-            Button useButton = new AccentButton(p, "使用配色");
-            useButton.Font = new Font("Microsoft YaHei UI", 8.5f);
-            useButton.Height = 28;
-            useButton.Width = 96;
-            useButton.Padding = new Padding(10, 0, 10, 0);
-            useButton.Margin = new Padding(0, 0, 6, 0);
-            useButton.TabStop = false;
-            useButton.AccessibleName = "使用配色 " + (string.IsNullOrEmpty(displayName) ? schemeId : displayName);
-            useButton.Click += delegate { if (onUse != null) onUse(useButton, EventArgs.Empty); };
-            _buttons.Controls.Add(useButton);
-            _buttons.Controls.Add(SmallButton("编辑", 48, onEdit));
-            _buttons.Controls.Add(SmallButton("复制", 48, onCopy));
-            _buttons.Controls.Add(SmallButton("删除", 48, onDelete));
+            _buttons.Controls.Add(_btnEnable);
+            _buttons.Controls.Add(_btnMore);
 
             Controls.Add(_name); Controls.Add(_badge); Controls.Add(_id); Controls.Add(Preview); Controls.Add(_state); Controls.Add(AutoCheck); Controls.Add(_buttons);
             LayoutChildren();
         }
 
-        private Button SmallButton(string text, int width, EventHandler click)
+        private GhostButton ActionButton(string text)
         {
-            Button b = new GhostButton(_p, text);
-            b.Font = new Font("Microsoft YaHei UI", 8.5f);
+            GhostButton b = new GhostButton(_p, text);
+            b.Font = new Font("Microsoft YaHei UI", 8.2f);
             b.Height = 28;
-            b.Width = width;
-            b.Margin = new Padding(0, 0, 5, 0);
-            b.Padding = new Padding(2, 0, 2, 0);
+            b.Width = 96;
+            b.Padding = new Padding(5, 0, 5, 0);
+            b.Margin = new Padding(0, 0, 4, 0);
             b.TabStop = false;
-            if (click != null) b.Click += click;
             return b;
         }
 
@@ -354,31 +360,44 @@ namespace BambooIME
 
         public bool Selected;
 
-        /// <summary>
-        /// 勾选框是否可用（有浅/深配对）与是否处于“跟随系统”状态。设置过程不触发 Click 逻辑。
-        /// </summary>
-        public void SetAutoState(bool canAuto, bool autoChecked)
+        public void SetRoleState(ThemeRoles applied, bool auto, string file, bool pairAvailable)
         {
-            _syncing = true;
-            try
-            {
-                AutoCheck.Enabled = canAuto;
-                AutoCheck.Checked = canAuto && autoChecked;
-                AutoCheck.ForeColor = canAuto ? _p.Text : _p.Muted;
-            }
-            finally { _syncing = false; }
-        }
-
-        public void SetRoleState(ThemeRoles applied, bool auto, string file)
-        {
-            List<string> parts = new List<string>();
             bool appliedLight = applied != null && applied.Light != null && string.Equals(applied.Light.File, file, StringComparison.OrdinalIgnoreCase) && string.Equals(applied.Light.Scheme, SchemeId, StringComparison.Ordinal);
             bool appliedDark = applied != null && applied.Dark != null && string.Equals(applied.Dark.File, file, StringComparison.OrdinalIgnoreCase) && string.Equals(applied.Dark.Scheme, SchemeId, StringComparison.Ordinal);
-            if (appliedLight && appliedDark) parts.Add(auto ? "正在使用 · 跟随系统（浅/深共用）" : "正在使用 · 固定此配色");
-            else if (appliedLight) parts.Add(auto ? "当前浅色（跟随系统）" : "正在使用 · 浅色");
-            else if (appliedDark) parts.Add(auto ? "当前深色（跟随系统）" : "正在使用 · 深色");
-            _state.Text = parts.Count > 0 ? string.Join("  /  ", parts.ToArray()) : "";
+            bool appliedAny = appliedLight || appliedDark;
+            _pairAvailable = pairAvailable;
+            if (appliedAny) _state.Text = auto ? "当前启用 · 随系统配色自动切换深浅" : "当前启用 · 固定使用此配色";
+            else _state.Text = "";
             _state.ForeColor = _p.Accent;
+
+            StyleRoleButton(_btnEnable, appliedAny, "✓ 已启用", "启用配色");
+
+            // 只有存在浅/深配对的配色才显示勾选框；未启用的配对卡默认不勾选（启用时直接使用该配色）。
+            AutoCheck.Visible = pairAvailable;
+            bool wantCheck = pairAvailable && appliedAny && auto;
+            if (AutoCheck.Checked != wantCheck) AutoCheck.Checked = wantCheck;
+            LayoutChildren();
+        }
+
+        private void StyleRoleButton(GhostButton b, bool applied, string appliedText, string normalText)
+        {
+            b.Text = applied ? appliedText : normalText;
+            if (applied)
+            {
+                b.BackColor = _p.ButtonBg;
+                b.ForeColor = _p.ButtonText;
+                b.FlatAppearance.BorderColor = _p.ButtonBg;
+                b.FlatAppearance.MouseOverBackColor = _p.ButtonHover;
+                b.FlatAppearance.MouseDownBackColor = _p.ButtonPressed;
+            }
+            else
+            {
+                b.BackColor = _p.Surface;
+                b.ForeColor = _p.Text;
+                b.FlatAppearance.BorderColor = _p.Border;
+                b.FlatAppearance.MouseOverBackColor = _p.Selection;
+                b.FlatAppearance.MouseDownBackColor = _p.Selection;
+            }
         }
 
         public void SetStateNote(string note)
@@ -397,18 +416,19 @@ namespace BambooIME
         {
             int pad = 12;
             int inner = Math.Max(120, Width - pad * 2);
-            _name.Location = new Point(pad, 12);
-            _name.Size = new Size(Math.Max(80, inner - 54), 26);
-            _badge.Location = new Point(Width - pad - 46, 14);
-            _id.Location = new Point(pad, 40);
-            _id.Size = new Size(inner, 18);
-            Preview.Location = new Point(pad, 64);
+            Preview.Location = new Point(pad, pad);
             Preview.Size = new Size(inner, PreviewHeight);
-            _state.Location = new Point(pad, 64 + PreviewHeight + 3);
-            _state.Size = new Size(inner, 18);
-            AutoCheck.Location = new Point(pad, 64 + PreviewHeight + 24);
-            AutoCheck.Size = new Size(inner, 24);
-            _buttons.Location = new Point(pad, 64 + PreviewHeight + 50);
+            int y = pad + PreviewHeight + 8;
+            _name.Location = new Point(pad, y);
+            _name.Size = new Size(Math.Max(80, inner - 48), 22);
+            _badge.Location = new Point(Width - pad - 40, y + 2);
+            _id.Location = new Point(pad, y + 23);
+            _id.Size = new Size(inner, 16);
+            _state.Location = new Point(pad, y + 40);
+            _state.Size = new Size(inner, 16);
+            AutoCheck.Location = new Point(pad, y + 58);
+            AutoCheck.Size = new Size(inner, 22);
+            _buttons.Location = new Point(pad, y + 84);
             _buttons.Size = new Size(inner, 30);
         }
 
@@ -417,7 +437,7 @@ namespace BambooIME
             base.OnPaint(e);
             if (Selected)
             {
-                UiKit.DrawRound(e.Graphics, _p.Accent, new Rectangle(1, 1, Width - 3, Height - 3), Radius, 2.4f);
+                UiKit.DrawRound(e.Graphics, _p.Accent, new Rectangle(1, 1, Width - 3, Height - 3), Radius, 2f);
             }
         }
     }
@@ -426,7 +446,7 @@ namespace BambooIME
     {
         private readonly Palette _p;
         private readonly List<SchemeCard> _cards = new List<SchemeCard>();
-        public const int Gap = 16;
+        public const int Gap = 12;
 
         public SchemeGridPanel(Palette p)
         {
@@ -456,8 +476,9 @@ namespace BambooIME
             int width = Width;
             if (width <= 0 && Parent != null) width = Parent.ClientSize.Width;
             if (width < 320) width = 320;
-            int cols = width >= 1180 ? 3 : (width >= 760 ? 2 : 1);
-            int cardW = Math.Max(280, (width - Gap * (cols - 1)) / cols);
+            // 配色卡固定最多两列（用户要求一行只显示两个配色）。
+            int cols = width >= 458 ? 2 : 1;
+            int cardW = Math.Max(220, (width - Gap * (cols - 1)) / cols);
             for (int i = 0; i < _cards.Count; i++)
             {
                 int col = i % cols, row = i / cols;
@@ -547,7 +568,7 @@ namespace BambooIME
         {
             _pkgCard = NewCard(270);
             AddLabel(_pkgCard, "主题工作台 · 主题包", 13f, true, P.Text, 24, 18);
-            _hint = AddWrap(_pkgCard, "一个主题文件就是一个主题包：themes\\Bamboo.yaml（基础文件，只读真相）+ 可选同目录 Bamboo.custom.yaml（标准 Rime patch，改动写这里）→ 编译为 themes\\build\\Bamboo.yaml。额外自定义主题是 themes 根目录下平铺的 <名称>.yaml（+ 可选 <名称>.custom.yaml）。保存只写补丁并编译；在配色卡片上点“使用配色”或勾选“根据系统深浅色模式自动切换”会立即写入 weasel.custom.yaml 并部署生效。", 9f, false, P.Muted, 24, 46, 600);
+            _hint = AddWrap(_pkgCard, "一个主题文件就是一个主题包：themes\\Bamboo.yaml（基础文件，只读真相）+ 可选同目录 Bamboo.custom.yaml（标准 Rime patch，改动写这里）→ 编译为 themes\\build\\Bamboo.yaml。额外自定义主题是 themes 根目录下平铺的 <名称>.yaml（+ 可选 <名称>.custom.yaml）。保存只写补丁并编译；在配色卡片上点“启用配色”会立即写入 weasel.custom.yaml 并部署生效。", 9f, false, P.Muted, 24, 46, 600);
             _pkgLabel = AddLabel(_pkgCard, "主题包", 9.5f, false, P.Text, 24, 150);
             _pkgCombo = new ComboBox
             {
@@ -597,7 +618,7 @@ namespace BambooIME
         {
             _rolesCard = NewCard(230);
             AddLabel(_rolesCard, "当前候选窗配色", 13f, true, P.Text, 24, 18);
-        _rolesDesc = AddWrap(_rolesCard, "点击任意配色卡片上的“使用配色”会立即写入当前 profile 的 weasel.custom.yaml 并部署生效（写入或部署失败会自动回滚）。勾选卡片上的“根据系统深浅色模式自动切换”后，系统为浅色时使用同一套配色的浅色卡、为深色时使用其深色卡；不勾选则固定使用你点击的那张卡（另一种系统模式也沿用这套）。没有浅/深之分的配色（或找不到浅/深配对）其勾选框置灰不可勾选。右上角“设置页外观”只改变设置中心自身，不影响候选窗。", 9f, false, P.Muted, 24, 46, 600);
+        _rolesDesc = AddWrap(_rolesCard, "在配色卡片上点“启用配色”会立即写入当前 profile 的 weasel.custom.yaml 并部署生效（写入或部署失败会自动回滚）。若卡片上方有“根据系统配色自动切换深浅”复选框并已勾选，启用后 Windows 为浅色时用浅色配色、为深色时用深色配色；不勾选则固定使用该配色。没有浅/深配对的配色不显示该复选框，只能固定使用。卡片上的“✓ 已启用”标出当前已部署的配色。右上角“设置页外观”只改变设置中心自身，不影响候选窗。", 9f, false, P.Muted, 24, 46, 600);
             _roleLightLabel = AddWrap(_rolesCard, "", 9.2f, false, P.Text, 24, 110, 600);
             _roleDarkLabel = AddWrap(_rolesCard, "", 9.2f, false, P.Text, 24, 136, 600);
             _appliedLabel = AddWrap(_rolesCard, "", 8.5f, false, P.Muted, 24, 164, 600);
@@ -824,8 +845,7 @@ namespace BambooIME
                     string role = meta.Role;
                     SchemeCard card = new SchemeCard(P, id, name, author, role,
                         delegate(string sid) { SelectScheme(sid); },
-                        delegate { OnUseScheme(id); },
-                        delegate(string sid, bool chk) { OnCardAutoChanged(sid, chk); },
+                        delegate(string sid, bool autoMode) { OnEnableScheme(sid, autoMode); },
                         delegate { StartEdit(id); },
                         delegate { OnDuplicateScheme(id); },
                         delegate { OnDeleteScheme(id); });
@@ -931,22 +951,35 @@ namespace BambooIME
             _roleLightLabel.Text = "浅色角色：" + RoleDisplay(_appliedRoles.Light);
             _roleDarkLabel.Text = "深色角色：" + RoleDisplay(_appliedRoles.Dark);
             _appliedLabel.Text = _appliedRoles.IsComplete
-                ? (_appliedAuto ? "候选窗配色：跟随系统深浅色切换（已部署）" : "候选窗配色：固定为当前配色（已部署）")
-                : "尚未部署候选窗配色；点击卡片上的“使用配色”即可写入并生效。";
+                ? (_appliedAuto
+                    ? "候选窗配色：已启用 · 勾选了“根据系统配色自动切换深浅”，随 Windows 深浅色在浅色/深色配色之间自动切换。"
+                    : "候选窗配色：已启用 · 固定使用 " + (SameRole(_appliedRoles.Light, _appliedRoles.Dark) ? "“" + SchemeNameOfRole(_appliedRoles.Light) + "”" : "当前配色") + "（不随 Windows 深浅色切换）。")
+                : "尚未启用候选窗配色；点击卡片上的“启用配色”即可写入并生效。";
             UpdateCardStates();
             LayoutRolesCard();
         }
 
-        /// <summary>按卡片自身的浅/深角色与 ID 配对规则，刷新每张卡的角色状态和“跟随系统”勾选框。</summary>
+        private string SchemeNameOfRole(ThemeRole r)
+        {
+            if (r == null || r.IsEmpty) return "";
+            string name = "";
+            if (_src != null && string.Equals(_src.RelativePath, r.File, StringComparison.OrdinalIgnoreCase)) name = SchemeNameIn(_effective, r.Scheme);
+            if (string.IsNullOrEmpty(name) || name == r.Scheme)
+            {
+                ThemeSource s = ThemeStudio.FindSourceByFile(_allSources, r.File);
+                if (s != null && s.Effective != null) name = SchemeNameIn(s.Effective, r.Scheme);
+            }
+            return string.IsNullOrEmpty(name) || name == r.Scheme ? r.Scheme : name;
+        }
+
+        /// <summary>按已部署的浅/深角色刷新每张卡的状态文字、“启用配色”按钮与自动切换复选框（仅成对配色可见）。</summary>
         private void UpdateCardStates()
         {
             string file = _src != null ? _src.RelativePath : "";
             foreach (SchemeCard c in _cards)
             {
-                bool canAuto = PairSchemeId(c.SchemeId) != null;
-                bool autoChecked = canAuto && IsAutoPairActive(c.SchemeId);
-                c.SetRoleState(_appliedRoles, _appliedAuto, file);
-                c.SetAutoState(canAuto, autoChecked);
+                bool paired = PairSchemeId(c.SchemeId) != null;
+                c.SetRoleState(_appliedRoles, _appliedAuto, file, paired);
             }
         }
 
@@ -1137,7 +1170,7 @@ namespace BambooIME
             UpdateStatus("已把 “" + source.DisplayName + "”（" + owners[pick].FileName + "）复制到 themes\\Bamboo.custom.yaml，方案 ID " + targetId + "；已编译到 themes\\build\\Bamboo.yaml（未部署）。" + (report != null && !report.Ok ? " 编译问题：" + report.FirstError : ""), report != null && !report.Ok);
         }
 
-        // ============================================================ 角色选择（点击即应用；自动/固定由卡片勾选框决定）
+        // ============================================================ 启用配色（“启用配色”点击即应用；成对配色可勾选随系统深浅色自动切换）
 
         private string RoleOf(string id)
         {
@@ -1194,44 +1227,25 @@ namespace BambooIME
         }
 
         /// <summary>
-        /// “使用配色”：立即写入 weasel.custom.yaml 并部署生效。
-        /// 若该卡片属于当前已启用的自动配对，则保持一致按系统深浅切换；否则固定使用这张卡的配色（浅/深两种模式共用）。
+        /// “启用配色”：立即写入 weasel.custom.yaml 并部署生效。
+        /// 勾选了“根据系统配色自动切换深浅”（且存在同主题包内的浅/深配对）→ 浅色用浅色配色、深色用深色配色，随系统深浅色切换；
+        /// 未勾选（或没有配对）→ 固定使用这张卡的配色（浅/深角色都指向它，不随系统深浅色切换）。
         /// </summary>
-        private void OnUseScheme(string id)
+        private void OnEnableScheme(string id, bool autoMode)
         {
             if (_busy || _src == null) return;
-            string name = SchemeNameIn(_effective, id);
             string partner = PairSchemeId(id);
-            if (partner != null && IsAutoPairActive(id))
+            if (autoMode && partner != null)
             {
                 bool selfLight = RoleOf(id) == "light";
                 string lightId = selfLight ? id : partner;
                 string darkId = selfLight ? partner : id;
-                ApplyCandidateRoles(lightId, darkId, true, "已应用 “" + name + "”（跟随系统深浅切换：浅 " + SchemeNameIn(_effective, lightId) + " / 深 " + SchemeNameIn(_effective, darkId) + "）。");
+                ApplyCandidateRoles(lightId, darkId, true, "已启用配色：浅色 “" + SchemeNameIn(_effective, lightId) + "” / 深色 “" + SchemeNameIn(_effective, darkId) + "”（根据系统配色自动切换深浅）。");
             }
             else
             {
-                ApplyCandidateRoles(id, id, false, "已应用 “" + name + "”（固定，不随系统深浅色切换）。");
+                ApplyCandidateRoles(id, id, false, "已启用配色：“" + SchemeNameIn(_effective, id) + "”（固定使用此配色，不随系统深浅色切换）。");
             }
-        }
-
-        /// <summary>
-        /// 卡片勾选框：勾选 → 启用该浅/深配对的自动跟随；取消勾选 → 固定使用该卡片本身的配色。
-        /// </summary>
-        private void OnCardAutoChanged(string id, bool check)
-        {
-            if (_busy || _src == null) { UpdateRolesUi(); return; }
-            if (!check)
-            {
-                ApplyCandidateRoles(id, id, false, "已固定使用 “" + SchemeNameIn(_effective, id) + "”，不随系统深浅色切换。");
-                return;
-            }
-            string partner = PairSchemeId(id);
-            if (partner == null) { UpdateRolesUi(); return; }
-            bool selfLight = RoleOf(id) == "light";
-            string lightId = selfLight ? id : partner;
-            string darkId = selfLight ? partner : id;
-            ApplyCandidateRoles(lightId, darkId, true, "已启用自动深浅切换：浅 " + SchemeNameIn(_effective, lightId) + " / 深 " + SchemeNameIn(_effective, darkId) + "。");
         }
 
         /// <summary>把选定的浅/深角色与 auto 标志交给 ThemeStudio 应用；成功才写状态，失败回滚并刷新卡片状态。</summary>
@@ -1272,10 +1286,10 @@ namespace BambooIME
         private void OnRevertDraft(object sender, EventArgs e)
         {
             if (_busy) return;
-            if ((_dirty || _editing) && !ThemeUi.Confirm(Form, "还原草稿", "确定放弃当前主题包的未保存草稿修改吗？（已部署的候选窗配色与自动切换设置不受影响）")) return;
+            if ((_dirty || _editing) && !ThemeUi.Confirm(Form, "还原草稿", "确定放弃当前主题包的未保存草稿修改吗？（已部署的候选窗配色不受影响）")) return;
             string file = _src != null ? _src.RelativePath : null;
             ReloadAll(file, _selectedSchemeId);
-            UpdateStatus("已还原草稿：未保存的主题修改已丢弃（已部署的候选窗配色与自动切换设置不受影响）。", false);
+            UpdateStatus("已还原草稿：未保存的主题修改已丢弃（已部署的候选窗配色不受影响）。", false);
         }
 
         private void OnSaveOnly(object sender, EventArgs e)
@@ -1303,17 +1317,15 @@ namespace BambooIME
             }
             if (_appliedRoles == null || !_appliedRoles.IsComplete)
             {
-                Form.ShowError("保存并部署", "尚未部署候选窗配色。请在配色卡片上点击“使用配色”选定配色。");
+                Form.ShowError("保存并部署", "尚未启用候选窗配色。请在配色卡片上点击“启用配色”选择配色。");
                 return;
             }
             ThemeRoles roles = _appliedRoles.Clone();
             ToolResult result = new ToolResult();
             RunBusySafe(delegate
             {
-                if (ThemeStudio.HasCandidateAuto(Form.State))
-                    result = ThemeStudio.ApplyRoles(Form.State, roles.Light, roles.Dark, ThemeStudio.GetCandidateAuto(Form.State));
-                else
-                    result = ThemeStudio.ApplyRoles(Form.State, roles.Light, roles.Dark);
+                // 保留当前已启用的模式：勾选了自动切换的按浅/深角色应用；固定使用的保持固定，不被“保存并部署”改写。
+                result = ThemeStudio.ApplyRoles(Form.State, roles.Light, roles.Dark, _appliedAuto);
             });
             if (!result.Ok)
             {
@@ -1375,7 +1387,7 @@ namespace BambooIME
                 UpdateStatus("补丁已保存到 themes\\" + customRel + "，但编译出现问题：" + report.FirstError + "（themes\\build 中对应产物可能仍是旧内容）", true);
                 if (interactive) Form.ShowError("编译出现问题", report.FirstError + "\r\n\r\n补丁已写入磁盘；修正后点击“刷新”再保存。");
             }
-            else UpdateStatus("已保存 themes\\" + customRel + " 并编译 " + (report != null ? report.Built.Count : 0) + " 个主题到 themes\\build（未部署）。在配色卡片上点击“使用配色”或勾选自动切换即可写入 Weasel 并部署生效。", false);
+            else UpdateStatus("已保存 themes\\" + customRel + " 并编译 " + (report != null ? report.Built.Count : 0) + " 个主题到 themes\\build（未部署）。在配色卡片上点击“启用配色”即可写入 Weasel 并部署生效。", false);
             return true;
         }
 

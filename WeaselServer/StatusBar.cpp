@@ -107,6 +107,29 @@ std::vector<std::wstring> LoadHiddenButtons(const std::wstring& path) {
   return hidden;
 }
 
+bool LoadBarEnabled(const std::wstring& path) {
+  // The settings center stores enabled=0 when “关闭状态显示条” is checked.
+  // Any missing, empty or unrecognised value keeps the historical enabled
+  // default.  Flush the profile cache so the poll timer sees another process's
+  // save immediately.
+  WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+  wchar_t buffer[32] = {0};
+  GetPrivateProfileStringW(L"statusbar", L"enabled", L"1", buffer,
+                           static_cast<DWORD>(_countof(buffer)), path.c_str());
+  std::wstring value(buffer);
+  size_t begin = 0;
+  while (begin < value.size() && iswspace(value[begin]))
+    ++begin;
+  size_t end = value.size();
+  while (end > begin && iswspace(value[end - 1]))
+    --end;
+  value = value.substr(begin, end - begin);
+  for (wchar_t& ch : value)
+    ch = static_cast<wchar_t>(towlower(ch));
+  return !(value == L"0" || value == L"false" || value == L"off" ||
+           value == L"no");
+}
+
 void AddRoundRect(Gdiplus::GraphicsPath& path, const Gdiplus::RectF& rect,
                   float radius) {
   using namespace Gdiplus;
@@ -377,6 +400,7 @@ std::vector<WeaselStatusBar::ButtonView> WeaselStatusBar::Buttons() const {
     view.visible = button.visible ? button.visible(status) : true;
     view.visible =
         view.visible &&
+        m_bar_enabled &&
         std::find(m_hidden.begin(), m_hidden.end(), button.id) == m_hidden.end();
     view.icon = button.icon;
     views.push_back(std::move(view));
@@ -432,6 +456,7 @@ BOOL WeaselStatusBar::Create(HWND owner) {
   // WM_NCCREATE stores the handle already; keep the contract explicit too.
   m_hwnd.store(hwnd);
   m_hidden = LoadHiddenButtons(PositionFilePath());
+  m_bar_enabled = LoadBarEnabled(PositionFilePath());
   m_caps_on = CapsLockIsOn();
   {
     const bamboo_statusbar_theme::ColorMode mode =
@@ -534,6 +559,10 @@ void WeaselStatusBar::ApplyRefresh() {
   const bool hidden_changed = hidden != m_hidden;
   if (hidden_changed)
     m_hidden = std::move(hidden);
+  const bool enabled = LoadBarEnabled(PositionFilePath());
+  const bool enabled_changed = enabled != m_bar_enabled;
+  if (enabled_changed)
+    m_bar_enabled = enabled;
   // The settings page saves the hidden button list and the colour mode in the
   // same file; resolve both here so one refresh updates visibility and colours.
   const bamboo_statusbar_theme::ColorMode mode =
@@ -547,7 +576,8 @@ void WeaselStatusBar::ApplyRefresh() {
     m_follow_theme = follow;
     m_theme_signature = signature;
   }
-  const bool changed = hidden_changed || palette_changed || !m_last_valid ||
+  const bool changed = hidden_changed || enabled_changed || palette_changed ||
+                       !m_last_valid ||
                        !snapshot.valid || !(snapshot.status == m_last_status);
   if (snapshot.valid) {
     m_last_status = snapshot.status;
@@ -557,7 +587,8 @@ void WeaselStatusBar::ApplyRefresh() {
   if (changed)
     UpdateLayout();
 
-  const bool show = active && m_last_valid && !m_last_status.disabled &&
+  const bool show = m_bar_enabled && active && m_last_valid &&
+                    !m_last_status.disabled &&
                     !m_slot_rects.empty() && !m_capture_suppressed.load();
   if (show) {
     if (!IsWindowVisible(hwnd)) {
@@ -1018,9 +1049,10 @@ LRESULT WeaselStatusBar::HandleMessage(UINT message,
         }
         const std::vector<std::wstring> hidden =
             LoadHiddenButtons(PositionFilePath());
-        if (hidden != m_hidden) {
+        const bool bar_enabled = LoadBarEnabled(PositionFilePath());
+        if (hidden != m_hidden || bar_enabled != m_bar_enabled) {
           // Reread inside ApplyRefresh so visibility also follows the new
-          // slot list (hiding every button hides the whole bar).
+          // slot list or master switch (hiding every button disables the bar).
           ApplyRefresh();
         } else if (dirty) {
           InvalidateRect(hwnd, nullptr, FALSE);
@@ -1250,9 +1282,9 @@ int WeaselStatusBar::RunDemo() {
 }
 
 int WeaselStatusBar::RunSelfTest() {
-  // This command temporarily edits color_mode/hidden in the status-bar ini and
-  // lets the poll timer repaint.  Never run those writes against a real user
-  // profile: callers must opt into an isolated data root first.
+  // This command temporarily edits color_mode/hidden/enabled in the status-bar
+  // ini and lets the poll timer repaint.  Never run those writes against a real
+  // user profile: callers must opt into an isolated data root first.
   wchar_t isolated_root[2] = {0};
   if (GetEnvironmentVariableW(L"BAMBOOIME_ROOT", isolated_root,
                               _countof(isolated_root)) == 0) {
@@ -1605,6 +1637,37 @@ int WeaselStatusBar::RunSelfTest() {
     PumpMessages();
     check(bar.m_slot_rects.size() == 6 && IsWindowVisible(bar.GetHwnd()),
           "restoring hidden config restores slots and visibility");
+
+    // n26: the master “关闭状态显示条” switch lives beside the per-button list.
+    wchar_t original_enabled[32] = {0};
+    GetPrivateProfileStringW(L"statusbar", L"enabled", L"", original_enabled,
+                             static_cast<DWORD>(_countof(original_enabled)),
+                             path.c_str());
+    auto save_enabled = [&path](const wchar_t* value) {
+      WritePrivateProfileStringW(L"statusbar", L"enabled", value, path.c_str());
+      WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    };
+    save_enabled(L"0");
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    {
+      WeaselStatusBar::ButtonView ascii_view;
+      check(!bar.m_bar_enabled && !IsWindowVisible(bar.GetHwnd()) &&
+                bar.m_slot_rects.size() == 6 &&
+                find_view(L"ascii", ascii_view) && !ascii_view.visible &&
+                !bar.InvokeButton(L"ascii") && settings_calls == 1,
+            "enabled=0 hides the whole status bar, keeps its button layout and ignores clicks");
+    }
+    save_enabled(L"1");
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
+    check(bar.m_bar_enabled && IsWindowVisible(bar.GetHwnd()) &&
+              bar.m_slot_rects.size() == 6 &&
+              bar.InvokeButton(L"settings") && settings_calls == 2,
+          "enabled=1 restores the status bar and its retained button layout");
+    save_enabled(original_enabled[0] ? original_enabled : nullptr);
+    SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
+    PumpMessages();
   }
 
   // ---- palette mode contract and live refresh -------------------------------

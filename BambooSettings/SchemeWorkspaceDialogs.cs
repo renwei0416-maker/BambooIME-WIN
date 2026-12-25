@@ -68,7 +68,8 @@ namespace BambooIME
             SetupButton(btnLegacy, "从旧 Rime 迁移…", 130); btnLegacy.Location = new Point(left, 464); left += 139;
             SetupButton(btnOpenRoot, "打开数据根目录", 96); btnOpenRoot.Location = new Point(left, 464);
             SetupButton(btnClose, "完成", 88); btnClose.Location = new Point(674, 504); btnClose.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-            btnClose.BackColor = p.Accent; btnClose.ForeColor = p.OnAccent; btnClose.FlatAppearance.BorderSize = 0;
+            btnClose.BackColor = p.ButtonBg; btnClose.ForeColor = p.ButtonText; btnClose.FlatAppearance.BorderSize = 0;
+            btnClose.FlatAppearance.MouseOverBackColor = p.ButtonHover; btnClose.FlatAppearance.MouseDownBackColor = p.ButtonPressed;
             foreach (Button b in new Button[] { btnAdd, btnRemove, btnImport, btnLegacy, btnOpenRoot })
             { b.Anchor = AnchorStyles.Bottom | AnchorStyles.Left; Controls.Add(b); }
             Controls.Add(btnClose);
@@ -313,7 +314,8 @@ namespace BambooIME
 
             StyleButton(btnCancel, "取消", 94); btnCancel.Location = new Point(648, 550); btnCancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             StyleButton(btnOk, "选择并下载…", 146); btnOk.Location = new Point(490, 550); btnOk.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-            btnOk.BackColor = p.Accent; btnOk.ForeColor = p.OnAccent; btnOk.FlatAppearance.BorderSize = 0;
+            btnOk.BackColor = p.ButtonBg; btnOk.ForeColor = p.ButtonText; btnOk.FlatAppearance.BorderSize = 0;
+            btnOk.FlatAppearance.MouseOverBackColor = p.ButtonHover; btnOk.FlatAppearance.MouseDownBackColor = p.ButtonPressed;
             btnOk.Click += delegate { TryAccept(); };
             btnCancel.DialogResult = DialogResult.Cancel;
             btnCancel.Click += delegate { Close(); };

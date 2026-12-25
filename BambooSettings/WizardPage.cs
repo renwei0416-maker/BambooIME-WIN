@@ -49,9 +49,6 @@ namespace BambooIME
                 Stack.Controls.Clear();
                 foreach (Control c in old) c.Dispose();
 
-                HeroPanel hero = new HeroPanel(P, "输入配置向导", "三步完成万象拼音的编码与辅助码配置；只有在你确认应用之后才会写入文件。");
-                hero.Width = 700;
-                Stack.Controls.Add(hero);
 
                 AddStepBar();
 

@@ -22,9 +22,6 @@ namespace BambooIME
         {
             _settings = HandwritingSettings.Load();
 
-            HeroPanel hero = new HeroPanel(P, "手写板", "托盘小三角唤出、左键书写、离线 ONNX 识别。只保留四项常用选项，模型随安装包内置。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 识别与候选 ────────────────────────────────────────────
             CardPanel recognition = NewCard(318);

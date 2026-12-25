@@ -346,7 +346,7 @@ namespace BambooIME
             {
                 case SchemeButtonKind.Primary:
                     if (!en) { fill = SchemeUiKit.Mix(_p.SurfaceAlt, _p.Border, 0.4); fore = _p.Muted; }
-                    else { fill = dn ? SchemeUiKit.Mix(_p.Accent, _p.Text, 0.16) : (hov ? _p.AccentHover : _p.Accent); fore = _p.OnAccent; }
+                    else { fill = dn ? _p.ButtonPressed : (hov ? _p.ButtonHover : _p.ButtonBg); fore = _p.ButtonText; }
                     break;
                 case SchemeButtonKind.Soft:
                     if (!en)
@@ -1132,8 +1132,8 @@ namespace BambooIME
                 // avatar tile
                 RectangleF avatar = new RectangleF(rr.X + 11f, rr.Y + 12f, 25f, 25f);
                 bool isCustom = src.IsCustom;
-                Color avFill = isCustom ? _p.Accent : SchemeUiKit.Mix(_p.Accent, _p.Surface, 0.86);
-                Color avFore = isCustom ? _p.OnAccent : _p.Accent;
+                Color avFill = isCustom ? _p.ButtonBg : SchemeUiKit.Mix(_p.Accent, _p.Surface, 0.86);
+                Color avFore = isCustom ? _p.ButtonText : _p.Accent;
                 SchemeUiKit.FillRound(g, avFill, avatar, 7f);
                 string initial = string.IsNullOrEmpty(src.Name) ? "?" : src.Name.Substring(0, 1).ToUpperInvariant();
                 TextRenderer.DrawText(g, initial, _avatarFont, new Rectangle((int)avatar.X, (int)avatar.Y, (int)avatar.Width, (int)avatar.Height), avFore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);

@@ -29,9 +29,6 @@ namespace BambooIME
                 AddWrap(none, "请先在“方案管理”页面导入或启用一个方案。", 9.5f, false, P.Muted, 24, 64, 560);
                 return;
             }
-            HeroPanel hero = new HeroPanel(P, "万象拼音，细致可调。", "方案信息、候选数量、万象设置与常用入口，集中在同一个页面。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
             if (_info.Id != DataStore.DefaultProfile)
             {
                 CardPanel notice = NewCard(86);

@@ -24,9 +24,6 @@ namespace BambooIME
         {
             _config = ExtConfig.Load();
 
-            HeroPanel hero = new HeroPanel(P, "快捷动作", "在拼写中键入触发码，直接向窗口发送常用按键：撤销、复制、删行、移动光标、搜索，以及 @to-symbol / @ai 等组合动作。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 启用开关 ──────────────────────────────────────────────
             CardPanel enable = NewCard(140);

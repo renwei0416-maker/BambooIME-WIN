@@ -26,9 +26,6 @@ namespace BambooIME
         {
             _settings = ClipboardSettings.Load();
 
-            HeroPanel hero = new HeroPanel(P, "剪贴板", "托盘小三角唤出，记录文本、链接、电话、地址与图片；敏感条目脱敏显示。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 记录与显示 ────────────────────────────────────────────
             CardPanel record = NewCard(340);

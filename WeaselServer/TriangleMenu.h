@@ -24,12 +24,23 @@ namespace weasel {
 // button), or when the caller hides it explicitly.
 class TriangleMenu {
  public:
+  // Vector icons painted before each label.  None still receives a neutral
+  // bullet so custom registrations never produce a bare text-only row.
+  enum class MenuIcon {
+    None,
+    Symbols,
+    Handwriting,
+    Clipboard,
+    Screenshot,
+  };
+
   struct Item {
-    Item() : enabled(true) {}
+    Item() : enabled(true), icon(MenuIcon::None) {}
     std::wstring id;
     std::wstring label;
     std::function<void()> invoke;
     bool enabled;
+    MenuIcon icon;
   };
 
   explicit TriangleMenu(UI& ui);

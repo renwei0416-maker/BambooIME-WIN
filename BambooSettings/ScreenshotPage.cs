@@ -24,9 +24,6 @@ namespace BambooIME
         {
             _settings = ScreenshotSettings.Load();
 
-            HeroPanel hero = new HeroPanel(P, "截图", "框选屏幕区域，复制到剪贴板或保存为 PNG；入口在托盘菜单与状态条小三角菜单的「截图」。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 使用方式 ──────────────────────────────────────────────
             CardPanel usage = NewCard(300);

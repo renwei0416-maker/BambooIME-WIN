@@ -22,9 +22,6 @@ namespace BambooIME
         {
             _config = ExtConfig.Load();
 
-            HeroPanel hero = new HeroPanel(P, "输入回退", "打个触发码，把刚上屏的文字删掉重来，不必反复按退格。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             // ── 启用开关 ──────────────────────────────────────────────
             CardPanel enable = NewCard(150);

@@ -165,6 +165,9 @@ class WeaselStatusBar {
   int m_hover_button = -1;
   int m_pressed_button = -1;
   std::vector<std::wstring> m_hidden;
+  // Master visibility switch from [statusbar] enabled=0.  Kept separate from
+  // m_hidden so disabling the bar never discards the per-button choices.
+  bool m_bar_enabled = true;
   bool m_caps_on = false;
   // Last colour mode and palette signature seen by the poll timer.  The
   // palette itself is resolved from m_ui.style() whenever the bar draws.

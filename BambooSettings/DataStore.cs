@@ -110,7 +110,7 @@ namespace BambooIME
             appearance["mode"] = "scheme";
             appearance["font_point"] = 0;
             state["appearance"] = appearance;
-            state["update_feed"] = "https://github.com/renwei0416-maker/BambooIME/releases/latest/download/update-win.json";
+            state["update_feed"] = UpdateChecker.GitHubFeed;
             return state;
         }
 
@@ -167,6 +167,29 @@ namespace BambooIME
             if (appearance == null) { appearance = new Dictionary<string, object>(); state["appearance"] = appearance; }
             if (string.Equals(mode, "system", StringComparison.OrdinalIgnoreCase)) mode = "scheme";
             appearance["mode"] = mode;
+        }
+
+        /// <summary>
+        /// 设置中心自己的外观（"light" / "dark"），只影响设置窗口，不影响候选窗配色。
+        /// 没写过时回退旧的 appearance.mode（light/dark 沿用；system/scheme 返回 null 由调用方按系统深浅决定）。
+        /// </summary>
+        public static string GetSettingsTheme(Dictionary<string, object> state)
+        {
+            Dictionary<string, object> appearance = JsonUtil.Obj(state, "appearance");
+            string ui = JsonUtil.Str(appearance, "ui_theme", "");
+            if (string.Equals(ui, "dark", StringComparison.OrdinalIgnoreCase)) return "dark";
+            if (string.Equals(ui, "light", StringComparison.OrdinalIgnoreCase)) return "light";
+            string mode = GetAppearanceMode(state);
+            if (mode == "dark") return "dark";
+            if (mode == "light") return "light";
+            return null;
+        }
+
+        public static void SetSettingsTheme(Dictionary<string, object> state, string theme)
+        {
+            Dictionary<string, object> appearance = JsonUtil.Obj(state, "appearance");
+            if (appearance == null) { appearance = new Dictionary<string, object>(); state["appearance"] = appearance; }
+            appearance["ui_theme"] = string.Equals(theme, "dark", StringComparison.OrdinalIgnoreCase) ? "dark" : "light";
         }
 
         public static void SetFontOverride(Dictionary<string, object> state, int point)

@@ -69,9 +69,6 @@ namespace BambooIME
 
         public ProfilesPage(MainForm form) : base(form)
         {
-            HeroPanel hero = new HeroPanel(P, "方案包与输入方案，一处管理。", "每个方案包都是数据根下独立的 Rime 文件夹。在这里启用或停用包内的方案，并切换当前正在使用的方案。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             string active = DataStore.GetActiveProfile(Form.State);
             List<ProfileInfo> profiles = DataStore.GetProfiles();

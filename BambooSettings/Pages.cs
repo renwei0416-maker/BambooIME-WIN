@@ -8,6 +8,30 @@ namespace BambooIME
 {
     public static class Pages
     {
+        public const int LastIndex = 21;
+
+        /// <summary>六个导航分组包含的页面索引（与 Sidebar 的六个入口一一对应）。</summary>
+        public static readonly int[][] Groups =
+        {
+            new[] { 0, 1, 8 },
+            new[] { 2, 5 },
+            new[] { 3, 4, 11 },
+            new[] { 6, 9, 10, 7 },
+            new[] { 12, 13, 14, 15, 16, 17, 18, 19 },
+            new[] { 20, 21 }
+        };
+
+        public static int GroupOf(int pageIndex)
+        {
+            for (int g = 0; g < Groups.Length; g++) if (Array.IndexOf(Groups[g], pageIndex) >= 0) return g;
+            return 1;
+        }
+
+        public static int[] GroupPages(int group)
+        {
+            return Groups[Math.Max(0, Math.Min(Groups.Length - 1, group))];
+        }
+
         public static string Title(int index)
         {
             switch (index)
@@ -31,6 +55,8 @@ namespace BambooIME
                 case 17: return "手写板";
                 case 18: return "剪贴板";
                 case 19: return "截图";
+                case 20: return "输入报告";
+                case 21: return "统计设置";
                 default: return "更新与关于";
             }
         }
@@ -58,6 +84,8 @@ namespace BambooIME
                 case 17: return "托盘小三角唤出、左键书写、离线 ONNX 识别：只保留识别停顿、候选数量、显示拼音与画笔粗细四项。";
                 case 18: return "托盘小三角唤出剪贴板历史：记录开关、历史上限、敏感内容隐藏、敏感关键词、单行粘贴与自动识别。";
                 case 19: return "框选屏幕区域，复制到剪贴板或保存为 PNG：默认动作、保存位置与快捷键。";
+                case 20: return "看见每一次敲击的节奏：仅本机统计，不记录输入原文。";
+                case 21: return "输入统计只保存在这台电脑；随时暂停、导出或清空。";
                 default: return "从 BambooIME 自有发布源获取新版本。";
             }
         }
@@ -85,6 +113,8 @@ namespace BambooIME
                 case 17: return new HandwritingPage(form);
                 case 18: return new ClipboardPage(form);
                 case 19: return new ScreenshotPage(form);
+                case 20: return new StatsReportPage(form);
+                case 21: return new StatsSettingsPage(form);
                 default: return new UpdatesPage(form);
             }
         }

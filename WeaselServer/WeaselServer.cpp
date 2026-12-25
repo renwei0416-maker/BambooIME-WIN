@@ -21,6 +21,7 @@
 #include "ClipboardSearchHost.h"
 #include "BambooIpcSelfTest.h"
 #include "ScreenshotOverlay.h"
+#include <BambooStats.h>
 #pragma comment(lib, "Shcore.lib")
 CAppModule _Module;
 
@@ -123,6 +124,16 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     _Module.Term();
     ::CoUninitialize();
     return bamboo_screenshot_result;
+  }
+
+  // n27: local input statistics self-test, isolated from Rime and the
+  // user's real data directory.
+  const int bamboo_stats_result =
+      weasel::bamboo::stats::RunBambooStatsCommand(lpstrCmdLine);
+  if (bamboo_stats_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_stats_result;
   }
 
   // n16r: isolated client/server checks own a uniquely named pipe and mutex.

@@ -117,7 +117,7 @@ namespace BambooIME
                     WritePrivateProfileString(null, null, null, path);
                     return;
                 }
-                foreach (string key in new string[] { "hidden", ColorModeKey })
+                foreach (string key in new string[] { "hidden", ColorModeKey, EnabledKey })
                 {
                     if (ReadIniValue(path, key) != null) continue;
                     string value = ReadIniValue(legacy, key);
@@ -256,10 +256,57 @@ namespace BambooIME
             }
         }
 
-        public static bool SaveSettings(IEnumerable<string> hidden, string colorMode, out string error)
+        // Master visibility switch.  It is deliberately separate from the
+        // hidden button list: turning the bar off keeps every per-button
+        // preference, so turning it back on restores the previous layout.
+        public const string EnabledKey = "enabled";
+
+        public static bool LoadEnabled()
+        {
+            try
+            {
+                MigrateLegacySettings();
+                string path = ConfigPath;
+                if (!File.Exists(path)) return true;
+                StringBuilder buffer = new StringBuilder(32);
+                GetPrivateProfileString(ConfigSection, EnabledKey, "", buffer, (uint)buffer.Capacity, path);
+                string value = buffer.ToString().Trim().ToLowerInvariant();
+                if (value == "0" || value == "false" || value == "off" || value == "no")
+                    return false;
+                return true;
+            }
+            catch { return true; }
+        }
+
+        public static bool SaveEnabled(bool enabled, out string error)
+        {
+            error = "";
+            try
+            {
+                MigrateLegacySettings();
+                string path = ConfigPath;
+                string folder = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+                if (!WritePrivateProfileString(ConfigSection, EnabledKey, enabled ? "1" : "0", path))
+                {
+                    error = "无法写入 " + path + "（Win32 错误 " + Marshal.GetLastWin32Error() + "）。";
+                    return false;
+                }
+                WritePrivateProfileString(null, null, null, path);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public static bool SaveSettings(IEnumerable<string> hidden, string colorMode, bool enabled, out string error)
         {
             if (!SaveHidden(hidden, out error)) return false;
-            return SaveColorMode(colorMode, out error);
+            if (!SaveColorMode(colorMode, out error)) return false;
+            return SaveEnabled(enabled, out error);
         }
     }
 
@@ -267,9 +314,6 @@ namespace BambooIME
     {
         public StatusBarPage(MainForm form) : base(form)
         {
-            HeroPanel hero = new HeroPanel(P, "状态条指示器", "按需挑选输入法状态条上显示的按钮，保存后即时生效；拖动状态条可调整位置。");
-            hero.Width = 700;
-            Stack.Controls.Add(hero);
 
             CardPanel colorCard = NewCard(262);
             AddLabel(colorCard, "配色方式", 12f, true, P.Text, 24, 18);
@@ -311,13 +355,30 @@ namespace BambooIME
             AddWrap(colorCard, "默认样式：保持深色状态条，以及固定的深色符号面板与三角菜单外观。", 9f, false, P.Muted, 24, 146, 580);
             AddWrap(colorCard, "跟随主题配色：状态条、展开的三角菜单与符号面板跟随当前实际生效的候选主题（包括明暗主题）；背景、文字与图标、高亮背景与高亮文字取自对应候选字段。透明或低对比主题会自动使用不透明背景并保证文字可读。", 9f, false, P.Muted, 24, 174, 580);
 
-            CardPanel card = NewCard(420);
-            AddLabel(card, "显示在状态条上的按钮", 12f, true, P.Text, 24, 18);
-            AddWrap(card, "状态条仅在输入法会话激活时显示。取消勾选会从状态条移除对应按钮；全部取消时状态条自动隐藏。caps 仅在大写锁定时高亮，不可点击。", 9.5f, false, P.Muted, 24, 54, 580);
+            CardPanel card = NewCard(480);
+            AddLabel(card, "状态条显示与按钮", 12f, true, P.Text, 24, 18);
+            AddWrap(card, "状态条仅在输入法会话激活时显示。勾选「关闭状态显示条」会完全隐藏状态条，下方按钮偏好会保留；取消下方按钮只移除对应按钮，全部取消时状态条也会自动隐藏。caps 仅在大写锁定时高亮，不可点击。", 9.5f, false, P.Muted, 24, 54, 580);
+
+            CheckBox hideBar = new CheckBox
+            {
+                Text = "关闭状态显示条",
+                Checked = !StatusBarOptions.LoadEnabled(),
+                AutoSize = false,
+                Size = new Size(200, 26),
+                Location = new Point(24, 112),
+                Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
+                ForeColor = P.Text,
+                BackColor = Color.Transparent,
+                UseVisualStyleBackColor = false,
+                Cursor = Cursors.Hand
+            };
+            hideBar.AccessibleName = "关闭状态显示条";
+            card.Controls.Add(hideBar);
+            AddLabel(card, "保存后隐藏整个状态条；下方按钮勾选保持不变。", 9f, false, P.Muted, 236, 115);
 
             List<string> hidden = StatusBarOptions.LoadHidden();
             List<KeyValuePair<CheckBox, string>> boxes = new List<KeyValuePair<CheckBox, string>>();
-            int y = 110;
+            int y = 150;
             for (int i = 0; i < StatusBarOptions.ButtonIds.Length; i++)
             {
                 string id = StatusBarOptions.ButtonIds[i];
@@ -344,13 +405,14 @@ namespace BambooIME
             int actionsY = y + 14;
             Button save = new AccentButton(P, "保存设置");
             AddButton(card, save, 24, actionsY, 132);
-            save.Click += delegate { SaveBoxes(boxes, followMode); };
+            save.Click += delegate { SaveBoxes(boxes, followMode, hideBar); };
             Button showAll = new GhostButton(P, "全部显示");
             AddButton(card, showAll, 170, actionsY, 120);
             showAll.Click += delegate
             {
+                hideBar.Checked = false;
                 foreach (KeyValuePair<CheckBox, string> item in boxes) item.Key.Checked = true;
-                SaveBoxes(boxes, followMode);
+                SaveBoxes(boxes, followMode, hideBar);
             };
             AddWrap(card, "设置保存在当前方案数据目录的 bamboo-statusbar.ini；保存后状态条约 0.2 秒内更新。", 9f, false, P.Muted, 24, actionsY + 50, 580);
             card.Height = actionsY + 96;
@@ -368,11 +430,11 @@ namespace BambooIME
         public override void ResetDefaults()
         {
             string error;
-            if (!StatusBarOptions.SaveSettings(new string[0], StatusBarOptions.ColorModeDefault, out error))
+            if (!StatusBarOptions.SaveSettings(new string[0], StatusBarOptions.ColorModeDefault, true, out error))
                 throw new InvalidOperationException(error);
         }
 
-        private void SaveBoxes(List<KeyValuePair<CheckBox, string>> boxes, RadioButton followMode)
+        private void SaveBoxes(List<KeyValuePair<CheckBox, string>> boxes, RadioButton followMode, CheckBox hideBar)
         {
             List<string> hidden = new List<string>();
             foreach (KeyValuePair<CheckBox, string> item in boxes)
@@ -383,7 +445,8 @@ namespace BambooIME
                 ? StatusBarOptions.ColorModeFollowTheme
                 : StatusBarOptions.ColorModeDefault;
             string error;
-            if (!StatusBarOptions.SaveSettings(hidden, colorMode, out error))
+            bool enabled = hideBar == null || !hideBar.Checked;
+            if (!StatusBarOptions.SaveSettings(hidden, colorMode, enabled, out error))
             {
                 Form.ShowError("保存失败", error);
                 return;
