@@ -244,7 +244,7 @@ namespace BambooIME
             toggle.Click += delegate
             {
                 if (Expanded.Contains(info.Id)) Expanded.Remove(info.Id); else Expanded.Add(info.Id);
-                Form.RequestReload();
+                Form.RequestReloadKeepScroll();
             };
             if (!active)
             {

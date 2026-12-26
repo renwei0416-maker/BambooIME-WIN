@@ -122,7 +122,7 @@ namespace BambooIME
 
             _tiles = new OverviewTile[]
             {
-                new OverviewTile(P, 0, "输入配置向导", "三步配置编码", delegate { Form.Navigate(2); }),
+                new OverviewTile(P, 0, "输入配置向导", "拼音 / 五笔 / 郑码", delegate { Form.Navigate(2); }),
                 new OverviewTile(P, 1, "主题", "主题包与浅深配色", delegate { Form.Navigate(3); }),
                 new OverviewTile(P, 2, "候选样式", "字体、布局与配色", delegate { Form.Navigate(4); }),
                 new OverviewTile(P, 3, "万象拼音", "编码与辅助码", delegate { Form.Navigate(5); }),
@@ -231,7 +231,7 @@ namespace BambooIME
 
         private void BuildHint()
         {
-            OverviewHint hint = new OverviewHint(P, "第一次使用？运行「输入配置向导」，三步完成编码方式与辅助码的配置。", "打开向导 \u203A");
+            OverviewHint hint = new OverviewHint(P, "第一次使用？运行「输入配置向导」，配置万象拼音、五笔或郑码；方案确认后才解压、写入并部署。", "打开向导 \u203A");
             hint.Width = 700;
             hint.Height = 28;
             hint.Margin = new Padding(0, 2, 0, 0);

@@ -88,7 +88,7 @@ namespace BambooIME
 
         public static string ProductVersion
         {
-            get { return "0.0.3"; }
+            get { return "0.0.4"; }
         }
 
         private static void RefreshProbe()
@@ -436,7 +436,7 @@ namespace BambooIME
             try { ServicePointManager.DefaultConnectionLimit = 12; } catch { }
         }
 
-        public static string UserAgent { get { return "BambooIME/0.0.3 (Windows; Weasel settings)"; } }
+        public static string UserAgent { get { return "BambooIME/0.0.4 (Windows; Weasel settings)"; } }
 
         public static string HttpGetString(string url, int timeoutMs, out string error)
         {

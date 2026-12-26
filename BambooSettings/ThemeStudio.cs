@@ -2080,19 +2080,9 @@ namespace BambooIME
                 result.Error = "主题写入失败（已回滚 weasel.custom.yaml）：" + applied.ToMessage();
                 return result;
             }
-            ToolResult deployed = RimeBridge.Deploy();
-            if (!deployed.Ok)
-            {
-                // 回滚配置并尽力重新部署旧配置，让 Rime 回到先前状态
-                if (existedBefore) TryRestore(backupPath, weaselCustom); else { try { if (File.Exists(weaselCustom)) File.Delete(weaselCustom); } catch { } }
-                ToolResult redeploy = RimeBridge.Deploy();
-                result.Ok = false; result.ExitCode = deployed.ExitCode;
-                result.Output = (applied.Output + " " + deployed.Output).Trim();
-                result.Error = "WeaselDeployer /deploy 失败（退出码 " + deployed.ExitCode + "），已回滚 weasel.custom.yaml"
-                    + (redeploy.Ok ? "并重新部署已恢复的配置。" : "；回滚后的重新部署也失败：" + redeploy.ToMessage())
-                    + " 原始错误：" + deployed.ToMessage();
-                return result;
-            }
+            // /bamboo-apply 保存 weasel.custom.yaml 后，Configurator::ApplyCustomPatch 末尾已执行
+            // UpdateWorkspace（维护模式、rime->deploy()、weasel.yaml 编译、退出维护模式），包含完整部署；
+            // 成功路径再次调用 RimeBridge.Deploy() 会重复全量部署，因此这里只沿用 applied 的结果。
             // 成功：写回状态
             SetRoles(state, roles);
             if (auto.HasValue) SetCandidateAuto(state, auto.Value);
@@ -2111,7 +2101,7 @@ namespace BambooIME
                 if (warnings.Count > 6) sb.Append("；…");
             }
             result.Ok = true;
-            result.ExitCode = deployed.ExitCode;
+            result.ExitCode = applied.ExitCode;
             result.Output = sb.ToString();
             return result;
         }

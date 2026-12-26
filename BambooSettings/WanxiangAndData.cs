@@ -482,6 +482,39 @@ namespace BambooIME
             AddButton(root, backups, 272, 114, 106);
             backups.Click += delegate { RimeBridge.OpenFolder(DataStore.BackupsDir); };
 
+            string pendingError;
+            PendingDataRootCleanup pending = DataRootMigration.ReadPendingCleanup(DataStore.Root, out pendingError);
+            if (pending != null)
+            {
+                CardPanel cleanup = NewCard(188);
+                AddLabel(cleanup, "迁移后的旧目录等待清理", 12f, true, P.Text, 24, 18);
+                AddLabel(cleanup, "旧目录：" + pending.OldRoot, 9.5f, false, P.Muted, 24, 50);
+                AddWrap(cleanup, "新数据目录已经生效，输入法正在使用它。上次迁移只差删除旧目录这一步；如果旧目录被其他程序占用，可以先关闭占用它的程序再重试。", 9.5f, false, P.Muted, 24, 78, 600);
+                Button retry = new AccentButton(P, "继续清理旧目录");
+                AddButton(cleanup, retry, 24, 134, 154);
+                retry.Click += delegate { DataRootMigrationUi.RetryCleanup(Form, P); };
+            }
+            else if (!string.IsNullOrEmpty(pendingError))
+            {
+                CardPanel cleanupError = NewCard(150);
+                AddLabel(cleanupError, "迁移清理标记异常", 12f, true, P.Text, 24, 18);
+                AddWrap(cleanupError, pendingError + "\r\n为避免误删数据，已停用新的数据迁移；请检查当前数据根 .bamboo 目录中的待清理标记。", 9.5f, false, P.Muted, 24, 50, 600);
+            }
+
+            bool isolated = DataStore.HasRootOverride;
+            CardPanel move = NewCard(212);
+            AddLabel(move, "迁移数据目录", 12f, true, P.Text, 24, 18);
+            AddWrap(move, "把整个 BambooIME 数据根搬到新的位置。迁移会先停止输入法服务、语音与 WebDAV 自动同步，再整体复制并逐文件校验（SHA-256）；新目录成功启动并完成部署后，才会删除原目录。", 9.5f, false, P.Muted, 24, 50, 600);
+            string moveHint;
+            if (isolated) moveHint = "当前由 BAMBOOIME_ROOT 环境变量指定数据目录（隔离模式），不提供用户数据目录迁移。";
+            else if (pending != null || !string.IsNullOrEmpty(pendingError)) moveHint = "请先处理上方的旧目录清理或迁移清理标记，再迁移数据目录。";
+            else moveHint = "请选择一个已存在的空文件夹作为新数据根；不能选择当前数据根、它的上级或子目录。迁移期间请勿关闭设置中心或使用输入法。";
+            AddWrap(move, moveHint, 9.5f, false, P.Muted, 24, 100, 600);
+            Button migrateRoot = new AccentButton(P, "迁移数据目录…");
+            AddButton(move, migrateRoot, 24, 158, 154);
+            migrateRoot.Enabled = !isolated && pending == null && string.IsNullOrEmpty(pendingError);
+            migrateRoot.Click += delegate { DataRootMigrationUi.Start(Form, P); };
+
             string legacy = DataStore.LegacyRimeDir;
             bool hasLegacy = Directory.Exists(legacy) && !string.Equals(legacy.TrimEnd('\\'), DataStore.Root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
             CardPanel old = NewCard(174);

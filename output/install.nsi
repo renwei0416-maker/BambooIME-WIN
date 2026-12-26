@@ -4,6 +4,7 @@
 !include MUI2.nsh
 !include x64.nsh
 !include winVer.nsh
+!include nsDialogs.nsh
 
 Unicode true
 
@@ -11,7 +12,7 @@ Unicode true
 ; General
 
 !ifndef WEASEL_VERSION
-!define WEASEL_VERSION 0.0.3
+!define WEASEL_VERSION 0.0.4
 !endif
 
 !ifndef WEASEL_BUILD
@@ -19,6 +20,12 @@ Unicode true
 !endif
 
 !define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BambooIME"
+
+; n32: optional user data directory chosen on a custom page (empty = native default).
+Var DataDirDialog
+Var DataDirEdit
+Var DataDirBrowse
+Var DataDirPath
 
 ; The name of the installer
 Name "BambooIME 苍竹输入法 ${WEASEL_VERSION}"
@@ -47,6 +54,7 @@ RequestExecutionLevel admin
 
 !insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom DataDirPage DataDirPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "$(FINISHTEXT)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BambooSettings.exe"
@@ -74,6 +82,16 @@ LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載 BambooIME"
 LangString LNKFORWIZARD ${LANG_TRADCHINESE} "開啟設定精靈（輸入方式、編碼方式、輔助碼）"
 LangString FINISHTEXT ${LANG_TRADCHINESE} "安裝完成。$\r$\n$\r$\n可勾選下方選項啟動設定精靈，依序選擇輸入方式、編碼方式與輔助碼。之後也可以從開始功能表開啟設定中心。"
 LangString SYSTEMVERSIONNOTOK ${LANG_TRADCHINESE} "您的系统不被支持，最低系統要求:Windows 8.1!"
+LangString DATADIR_TITLE ${LANG_TRADCHINESE} "選擇使用者資料目錄（選填）"
+LangString DATADIR_SUBTITLE ${LANG_TRADCHINESE} "BambooIME 將詞庫、設定與方案儲存在這裡。"
+LangString DATADIR_DESC ${LANG_TRADCHINESE} "不選擇時，請留空並按「下一步」，使用預設的使用者資料目錄。若要指定其他位置，請按「瀏覽」選擇一個已存在的資料夾。安裝程式不會自動偵測或搬移先前安裝的資料。"
+LangString DATADIR_PROMPT ${LANG_TRADCHINESE} "使用者資料目錄："
+LangString DATADIR_BROWSE ${LANG_TRADCHINESE} "瀏覽..."
+LangString DATADIR_PICK ${LANG_TRADCHINESE} "選擇 BambooIME 使用者資料目錄"
+LangString DATADIR_DEFAULT_PREFIX ${LANG_TRADCHINESE} "預設目錄（留空時使用）："
+LangString DATADIR_INVALID ${LANG_TRADCHINESE} "請輸入完整的絕對路徑（例如 D:\BambooIME-Data），或留空使用預設目錄。"
+LangString DATADIR_NOTFOUND ${LANG_TRADCHINESE} "所選的使用者資料目錄不存在。請建立資料夾後重新選擇，或留空使用預設目錄。"
+LangString DATADIR_ROOT ${LANG_TRADCHINESE} "請勿將使用者資料目錄設為磁碟根目錄，請選擇其中的資料夾。"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 LangString DISPLAYNAME ${LANG_SIMPCHINESE} "BambooIME 苍竹输入法"
@@ -86,6 +104,16 @@ LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载 BambooIME"
 LangString LNKFORWIZARD ${LANG_SIMPCHINESE} "打开设置向导（输入方式、编码方式、辅助码）"
 LangString FINISHTEXT ${LANG_SIMPCHINESE} "安装完成。$\r$\n$\r$\n可勾选下方选项启动设置向导，依次选择输入方式、编码方式和辅助码。稍后也可以从开始菜单打开设置中心。"
 LangString SYSTEMVERSIONNOTOK ${LANG_SIMPCHINESE} "您的系統不被支持，最低系统要求:Windows 8.1!"
+LangString DATADIR_TITLE ${LANG_SIMPCHINESE} "选择用户数据目录（可选）"
+LangString DATADIR_SUBTITLE ${LANG_SIMPCHINESE} "BambooIME 将词库、配置和方案包保存在这里。"
+LangString DATADIR_DESC ${LANG_SIMPCHINESE} "不选择时，请留空并点击“下一步”，使用默认的用户数据目录。若要指定其他位置，请点击“浏览”选择一个已存在的文件夹。安装程序不会自动探测或搬移以前安装的数据。"
+LangString DATADIR_PROMPT ${LANG_SIMPCHINESE} "用户数据目录："
+LangString DATADIR_BROWSE ${LANG_SIMPCHINESE} "浏览..."
+LangString DATADIR_PICK ${LANG_SIMPCHINESE} "选择 BambooIME 用户数据目录"
+LangString DATADIR_DEFAULT_PREFIX ${LANG_SIMPCHINESE} "默认目录（留空时使用）："
+LangString DATADIR_INVALID ${LANG_SIMPCHINESE} "请输入完整的绝对路径（例如 D:\BambooIME-Data），或留空使用默认目录。"
+LangString DATADIR_NOTFOUND ${LANG_SIMPCHINESE} "所选的用户数据目录不存在。请先创建文件夹再重新选择，或留空使用默认目录。"
+LangString DATADIR_ROOT ${LANG_SIMPCHINESE} "请勿将用户数据目录设为磁盘根目录，请选择磁盘中的文件夹。"
 
 !insertmacro MUI_LANGUAGE "English"
 LangString DISPLAYNAME ${LANG_ENGLISH} "BambooIME"
@@ -98,6 +126,90 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall BambooIME"
 LangString LNKFORWIZARD ${LANG_ENGLISH} "Open the setup wizard (input method, encoding, auxiliary code)"
 LangString FINISHTEXT ${LANG_ENGLISH} "Installation complete.$\r$\n$\r$\nTick the option below to open the setup wizard and choose your input method, encoding and auxiliary code. The Settings Center is also available from the Start menu later."
 LangString SYSTEMVERSIONNOTOK ${LANG_ENGLISH} "Your system not supported, minimium system required: Windows 8.1!"
+LangString DATADIR_TITLE ${LANG_ENGLISH} "Choose a user data folder (optional)"
+LangString DATADIR_SUBTITLE ${LANG_ENGLISH} "BambooIME stores dictionaries, settings and schemas here."
+LangString DATADIR_DESC ${LANG_ENGLISH} "Leave this blank and click Next to use the default user data folder. To use another location, click Browse and select an existing folder. Setup does not detect or move data from earlier installations."
+LangString DATADIR_PROMPT ${LANG_ENGLISH} "User data folder:"
+LangString DATADIR_BROWSE ${LANG_ENGLISH} "Browse..."
+LangString DATADIR_PICK ${LANG_ENGLISH} "Choose the BambooIME user data folder"
+LangString DATADIR_DEFAULT_PREFIX ${LANG_ENGLISH} "Default (used when blank): "
+LangString DATADIR_INVALID ${LANG_ENGLISH} "Enter a full absolute path (for example D:\BambooIME-Data), or leave this blank to use the default folder."
+LangString DATADIR_NOTFOUND ${LANG_ENGLISH} "The selected user data folder does not exist. Create it and choose it again, or leave this blank to use the default folder."
+LangString DATADIR_ROOT ${LANG_ENGLISH} "Do not use a drive root as the user data folder. Choose a folder on the drive instead."
+
+;--------------------------------
+
+; n32: optional user data folder page. An empty value means the native default
+; (%APPDATA%\BambooIME); no previous installation or data folder is inspected.
+Function DataDirPage
+  !insertmacro MUI_HEADER_TEXT "$(DATADIR_TITLE)" "$(DATADIR_SUBTITLE)"
+  nsDialogs::Create 1018
+  Pop $DataDirDialog
+  ${If} $DataDirDialog == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 42u "$(DATADIR_DESC)"
+  Pop $0
+  ${NSD_CreateLabel} 0 50u 100% 12u "$(DATADIR_PROMPT)"
+  Pop $0
+  ${NSD_CreateText} 0 64u -86u 14u "$DataDirPath"
+  Pop $DataDirEdit
+  ${NSD_CreateButton} -80u 63u 80u 15u "$(DATADIR_BROWSE)"
+  Pop $DataDirBrowse
+  ${NSD_OnClick} $DataDirBrowse DataDirBrowseClick
+  StrCpy $0 "$(DATADIR_DEFAULT_PREFIX)$APPDATA\BambooIME"
+  ${NSD_CreateLabel} 0 86u 100% 28u "$0"
+  Pop $0
+
+  nsDialogs::Show
+FunctionEnd
+
+Function DataDirBrowseClick
+  ${NSD_GetText} $DataDirEdit $DataDirPath
+  StrCpy $1 $DataDirPath
+  ${If} $1 == ""
+    StrCpy $1 "$APPDATA"
+  ${EndIf}
+  nsDialogs::SelectFolderDialog "$(DATADIR_PICK)" "$1"
+  Pop $1
+  ${If} $1 != "error"
+    StrCpy $DataDirPath $1
+    ${NSD_SetText} $DataDirEdit $DataDirPath
+  ${EndIf}
+FunctionEnd
+
+Function DataDirPageLeave
+  ${NSD_GetText} $DataDirEdit $DataDirPath
+  ${If} $DataDirPath == ""
+    Return
+  ${EndIf}
+
+  ; Accept only a full drive path (X:\...) or a UNC path (\\...).
+  StrCpy $1 $DataDirPath 2
+  StrCpy $2 $1 1 1
+  ${If} $2 == ":"
+    StrLen $3 $DataDirPath
+    ${If} $3 < 4
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(DATADIR_ROOT)"
+      Abort
+    ${EndIf}
+    StrCpy $4 $DataDirPath 1 2
+    ${If} $4 != "\"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(DATADIR_INVALID)"
+      Abort
+    ${EndIf}
+  ${ElseIf} $1 != "\\"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(DATADIR_INVALID)"
+    Abort
+  ${EndIf}
+
+  ; The folder picker only returns existing folders; typed paths must exist too.
+  ${IfNot} ${FileExists} "$DataDirPath\*.*"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(DATADIR_NOTFOUND)"
+    Abort
+  ${EndIf}
+FunctionEnd
 
 ;--------------------------------
 
@@ -236,6 +348,9 @@ Section "BambooIME"
   ; BambooIME built-in profile and paired light/dark themes.
   SetOutPath $INSTDIR\seed\profiles
   File /r "..\bamboo\seed\profiles\*.*"
+  ; Built-in Wubi/Zhengma archives; only the input wizard extracts them to the user data directory.
+  SetOutPath $INSTDIR\seed\input
+  File "..\bamboo\seed\input\*.zip"
   SetOutPath $INSTDIR\seed\themes
   File "..\output\seed\themes\*.yaml"
 
@@ -255,6 +370,24 @@ Section "BambooIME"
   System::Call 'kernel32::SetEnvironmentVariable(t "BAMBOOIME_INSTALLER", t "1")'
   ExecWait '"$INSTDIR\WeaselSetup.exe" $R2'
   System::Call 'kernel32::SetEnvironmentVariable(t "BAMBOOIME_INSTALLER", t "")'
+
+  ; n32: apply the optional data folder before /init creates/initializes the root.
+  ; A blank interactive page clears BambooRoot so the native default applies.
+  ; Silent installs never show the page; keep any existing BambooRoot unchanged.
+  IfSilent data_dir_done
+  ${If} ${IsNativeARM64}
+    SetRegView 64
+  ${ElseIf} ${IsNativeAMD64}
+    SetRegView 64
+  ${EndIf}
+  ${If} $DataDirPath == ""
+    DeleteRegValue HKCU "Software\BambooIME" "BambooRoot"
+  ${Else}
+    WriteRegStr HKCU "Software\BambooIME" "BambooRoot" "$DataDirPath"
+  ${EndIf}
+  SetRegView 32
+  data_dir_done:
+
   ExecWait '"$INSTDIR\WeaselServer.exe" /q'
   ExecWait '"$INSTDIR\BambooSettings.exe" /init' $R3
   IntCmp $R3 0 init_ok
@@ -316,6 +449,10 @@ Section "Uninstall"
   ExecWait '"$INSTDIR\BambooVoice.exe" /quit'
 
   ExecWait '"$INSTDIR\WeaselSetup.exe" /u'
+
+  ; Remove the per-user update-check task and downloaded update cache (never the user data root).
+  ExecWait 'schtasks.exe /Delete /F /TN "BambooIME Update Check"'
+  RMDir /r "$LOCALAPPDATA\BambooIME\updates"
 
   ; Remove only BambooIME's own registry keys and autostart value.
   DeleteRegKey HKLM "Software\BambooIME"

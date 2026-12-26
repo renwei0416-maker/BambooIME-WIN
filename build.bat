@@ -423,6 +423,10 @@ rem to the binaries so the output directory is directly runnable.
   if not exist output\seed\profiles mkdir output\seed\profiles
   xcopy /E /I /Y /Q bamboo\seed\profiles output\seed\profiles >nul
   if errorlevel 1 exit /b 1
+  rem 暂存内置五笔与郑码方案包；运行时仅在向导确认后解压。
+  if not exist output\seed\input mkdir output\seed\input
+  xcopy /Y /Q bamboo\seed\input\*.zip output\seed\input\ >nul
+  if errorlevel 1 exit /b 1
   rem 主题源已改为根目录平铺。重建暂存目录，只带基础主题源，不带本地编译产物。
   if exist output\seed\themes rmdir /S /Q output\seed\themes
   if exist output\seed\themes exit /b 1

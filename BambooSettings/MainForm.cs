@@ -249,14 +249,23 @@ namespace BambooIME
         private GhostButton resetBtn;
         private BambooPage currentPage;
         private bool reloadPending;
+        private bool autoStartUpdateCheck;
+        public UpdateSession UpdateSession { get; private set; }
 
-        public MainForm() : this(0)
+        public MainForm() : this(0, false)
         {
         }
 
-        public MainForm(int initialIndex)
+        public MainForm(int initialIndex) : this(initialIndex, false)
         {
-            CurrentIndex = initialIndex >= 0 && initialIndex <= Pages.LastIndex && initialIndex != 7 ? initialIndex : 0;
+        }
+
+        public MainForm(int initialIndex, bool autoCheckUpdate)
+        {
+            autoStartUpdateCheck = autoCheckUpdate;
+            CurrentIndex = initialIndex >= 0 && initialIndex <= Pages.LastIndex ? initialIndex : 0;
+            UpdateSession = new UpdateSession(this);
+            FormClosing += delegate { UpdateSession.CancelDownload(); };
             Text = DataStore.ProductName;
             // 打开时按主屏工作区居中；"置顶"只在打开瞬间做一次，随后解除，避免设置中心永久压住其它应用。
             StartPosition = FormStartPosition.Manual;
@@ -298,6 +307,14 @@ namespace BambooIME
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             State = DataStore.LoadState();
             RebuildUi();
+        }
+
+        /// <summary>UpdatesPage consumes this once on load so a rebuild for theme or language never re-runs /check-update.</summary>
+        public bool ConsumeAutoUpdateCheck()
+        {
+            if (!autoStartUpdateCheck) return false;
+            autoStartUpdateCheck = false;
+            return true;
         }
 
         protected override CreateParams CreateParams
@@ -413,6 +430,25 @@ namespace BambooIME
             if (reloadPending) return;
             reloadPending = true;
             try { BeginInvoke(new Action(delegate { reloadPending = false; State = DataStore.LoadState(); RebuildUi(); })); }
+            catch { reloadPending = false; }
+        }
+
+        /// <summary>重载当前页面后恢复同一页面的纵向滚动位置，用于只改变页内展开状态的刷新。</summary>
+        public void RequestReloadKeepScroll()
+        {
+            if (reloadPending) return;
+            reloadPending = true;
+            int scrollY = currentPage != null ? currentPage.ScrollOffsetY : 0;
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    reloadPending = false;
+                    State = DataStore.LoadState();
+                    RebuildUi();
+                    if (currentPage != null) currentPage.RestoreScrollOffset(scrollY);
+                }));
+            }
             catch { reloadPending = false; }
         }
 

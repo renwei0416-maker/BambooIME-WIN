@@ -5,7 +5,6 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Threading;
-using System.Windows.Forms;
 
 namespace BambooIME
 {
@@ -31,12 +30,16 @@ namespace BambooIME
     {
         public string Version { get; set; }
         public string Notes { get; set; }
+        public long Size { get; set; }
+        public string Sha256 { get; set; }
         public List<UpdateRoute> Routes { get; private set; }
 
         public UpdateManifest()
         {
             Version = "";
             Notes = "";
+            Size = 0;
+            Sha256 = "";
             Routes = new List<UpdateRoute>();
         }
     }
@@ -66,7 +69,7 @@ namespace BambooIME
 
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "0.0.3";
+        public const string CurrentVersion = "0.0.4";
         public const string GitHubFeed = "https://github.com/renwei0416-maker/BambooIME-WIN/releases/latest/download/update-win.json";
         public const string CnbFeed = "https://cnb.cool/renwei.co/BambooIME-WIN/-/releases/latest/download/update-win.json";
         public const string ReleasesPage = "https://github.com/renwei0416-maker/BambooIME-WIN/releases";
@@ -77,6 +80,35 @@ namespace BambooIME
 
         public const int RequestTimeoutMs = 6000;
         public const int RouteProbeTimeoutMs = 4000;
+
+        public static bool IsInstallerMetadataComplete(UpdateManifest manifest)
+        {
+            if (manifest == null || manifest.Size <= 0 || string.IsNullOrEmpty(manifest.Sha256)) return false;
+            if (manifest.Sha256.Length != 64) return false;
+            for (int i = 0; i < manifest.Sha256.Length; i++)
+            {
+                char c = manifest.Sha256[i];
+                bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+            return true;
+        }
+
+        private static long ParseSize(object value)
+        {
+            if (value == null) return 0;
+            try
+            {
+                if (value is long) return Math.Max(0, (long)value);
+                if (value is int) return Math.Max(0, (int)value);
+                if (value is double) return Math.Max(0, (long)(double)value);
+                if (value is decimal) return Math.Max(0, (long)(decimal)value);
+                long parsed;
+                if (long.TryParse(Convert.ToString(value), out parsed)) return Math.Max(0, parsed);
+            }
+            catch { }
+            return 0;
+        }
 
         public static bool IsNewer(string candidate, string current)
         {
@@ -127,6 +159,9 @@ namespace BambooIME
             UpdateManifest manifest = new UpdateManifest();
             manifest.Version = version;
             manifest.Notes = JsonUtil.Str(data, "notes", "");
+            object sizeValue;
+            if (data.TryGetValue("size", out sizeValue)) manifest.Size = ParseSize(sizeValue);
+            manifest.Sha256 = JsonUtil.Str(data, "sha256", "").Trim().ToLowerInvariant();
 
             object routesValue;
             if (data.TryGetValue("urls", out routesValue))
@@ -152,6 +187,8 @@ namespace BambooIME
         {
             target.Version = source.Version;
             target.Notes = source.Notes ?? "";
+            target.Size = source.Size;
+            target.Sha256 = source.Sha256 ?? "";
             target.Routes.Clear();
             for (int i = 0; i < source.Routes.Count; i++)
                 AddRoute(target, source.Routes[i].Source, source.Routes[i].Url);
@@ -178,6 +215,8 @@ namespace BambooIME
                 }
                 if (!string.Equals(incoming.Version.Trim(), merged.Version.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
                 if (string.IsNullOrEmpty(merged.Notes)) merged.Notes = incoming.Notes ?? "";
+                if (merged.Size <= 0 && incoming.Size > 0) merged.Size = incoming.Size;
+                if (string.IsNullOrEmpty(merged.Sha256) && !string.IsNullOrEmpty(incoming.Sha256)) merged.Sha256 = incoming.Sha256;
                 for (int i = 0; i < incoming.Routes.Count; i++)
                     AddRoute(merged, incoming.Routes[i].Source, incoming.Routes[i].Url);
             }
@@ -351,7 +390,7 @@ namespace BambooIME
             return results;
         }
 
-        private static string DescribeAvailableSources(UpdateFeedResult[] results)
+        public static string DescribeAvailableSources(UpdateFeedResult[] results)
         {
             List<string> names = new List<string>();
             if (results != null)
@@ -360,7 +399,7 @@ namespace BambooIME
             return names.Count == 0 ? "无" : string.Join("、", names.ToArray());
         }
 
-        private static string DescribeUnavailable(UpdateFeedResult[] results)
+        public static string DescribeUnavailable(UpdateFeedResult[] results)
         {
             StringBuilder message = new StringBuilder();
             message.Append("暂时无法连接 BambooIME 的更新源，已同时尝试 GitHub 与 CNB。\r\n");
@@ -377,47 +416,5 @@ namespace BambooIME
             return message.ToString();
         }
 
-        public static void Check(IWin32Window owner)
-        {
-            UpdateFeedResult[] results = FetchAllFeeds(RequestTimeoutMs);
-            List<UpdateManifest> manifests = new List<UpdateManifest>();
-            for (int i = 0; i < results.Length; i++)
-                if (results[i] != null && results[i].Succeeded) manifests.Add(results[i].Manifest);
-            UpdateManifest merged = MergeManifests(manifests);
-            if (merged == null)
-            {
-                MessageBox.Show(owner, DescribeUnavailable(results), "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            string available = DescribeAvailableSources(results);
-            if (!IsNewer(merged.Version, CurrentVersion))
-            {
-                MessageBox.Show(owner, "当前已是最新版本（" + CurrentVersion + "）。\r\n\r\n本次可用更新源：" + available + "。",
-                    "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            UpdateRouteTiming[] timings = MeasureRoutes(merged.Routes, RouteProbeTimeoutMs);
-            UpdateRouteTiming fastest = ChooseFastestRoute(timings);
-            string url = ReleasesPage;
-            string routeLine;
-            string question;
-            if (fastest == null)
-            {
-                routeLine = "未检测到可用的一键下载线路，将打开发布页。";
-                question = "是否打开发布页获取安装包？";
-            }
-            else
-            {
-                url = fastest.Route.Url;
-                routeLine = "已自动选择下载线路：" + fastest.Route.Source + "（约 " + fastest.Milliseconds + " 毫秒）。";
-                question = "是否打开下载链接获取安装包？";
-            }
-            string message = "发现新版本 " + merged.Version + "（当前 " + CurrentVersion + "）。\r\n\r\n本次可用更新源：" + available + "。";
-            if (!string.IsNullOrEmpty(merged.Notes)) message += "\r\n\r\n" + merged.Notes;
-            message += "\r\n\r\n" + routeLine + "\r\n\r\n" + question;
-            if (MessageBox.Show(owner, message, "发现新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                RimeBridge.OpenUrl(url);
-        }
     }
 }

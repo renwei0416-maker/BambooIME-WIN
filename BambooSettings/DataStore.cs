@@ -111,6 +111,7 @@ namespace BambooIME
             appearance["font_point"] = 0;
             state["appearance"] = appearance;
             state["update_feed"] = UpdateChecker.GitHubFeed;
+            state["auto_update_check"] = true;
             return state;
         }
 

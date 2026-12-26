@@ -67,7 +67,7 @@ namespace BambooIME
             {
                 case 0: return "输入体验，一目了然。";
                 case 1: return "方案包、启用的输入方案与当前选择，都在这里管理。";
-                case 2: return "三步完成万象拼音的编码与辅助码配置；确认应用前不写文件。";
+                case 2: return "配置万象拼音、五笔或郑码；五笔与郑码确认后才从内置压缩包解压、写入并部署。";
                 case 3: return "一套主题，同时照亮浅色与深色。";
                 case 4: return "调整候选窗的文字、布局与配色，实时预览后再保存部署。";
                 case 5: return "为万象拼音准备的专属设置入口。";
@@ -152,6 +152,24 @@ namespace BambooIME
 
         /// <summary>把本页相关设置恢复为出厂默认（只覆盖本页用到的键）。</summary>
         public virtual void ResetDefaults() { }
+
+        /// <summary>当前页面滚动容器的纵向偏移（非负像素）。</summary>
+        public int ScrollOffsetY
+        {
+            get
+            {
+                if (Stack.IsDisposed) return 0;
+                return Math.Max(0, -Stack.AutoScrollPosition.Y);
+            }
+        }
+
+        /// <summary>在重建后的页面布局完成后恢复纵向滚动位置；超出当前可滚动范围时由滚动容器钳制。</summary>
+        public void RestoreScrollOffset(int y)
+        {
+            if (IsDisposed || Stack.IsDisposed) return;
+            Stack.PerformLayout();
+            Stack.AutoScrollPosition = new Point(0, Math.Max(0, y));
+        }
 
         protected BambooPage(MainForm form)
         {
