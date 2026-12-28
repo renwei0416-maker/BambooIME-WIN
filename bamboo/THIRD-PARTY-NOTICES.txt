@@ -16,8 +16,9 @@ BambooIME 的设置中心、安装器、品牌资源和预装数据包含或依�
    许可证：Boost Software License 1.0
    来源：https://www.boost.org/
 
-4. 万象拼音 wanxiang-base（预装方案，版本 18.4.0）
-   来源：上游 Wanxiang 方案资源。作者与许可信息见安装目录 seed\profiles\wanxiang-base\README.md。
+4. 万象拼音 wanxiang-base（预装方案，版本 18.4.2）
+   来源：amzxyz/rime-wanxiang 的 v18.4.2 官方基础版（经 CNB 发布线路下载，rime-wanxiang-base.zip，SHA-256 dfbb2b0659395384d3c5626dd558ae7634716b01b2f1e55d5661b40e8cf36b5e）。
+   许可证：CC BY 4.0。作者与许可信息见安装目录 seed\profiles\wanxiang-base\README.md。
    方案文件、词典与配套数据按其上游许可分发；BambooIME 仅新增 bamboo-package.json 元数据并打包。
 
 5. 7-Zip（7z.exe、7z.dll）

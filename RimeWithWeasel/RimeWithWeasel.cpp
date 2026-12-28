@@ -8,10 +8,12 @@
 #include <BambooAiHttp.h>
 #include <BambooDiag.h>
 #include <BambooInject.h>
+#include <BambooPractice.h>
 #include <BambooStats.h>
 #include <shellapi.h>
 
 #include <filesystem>
+#include <algorithm>
 #include <map>
 #include <array>
 #include <vector>
@@ -159,6 +161,7 @@ void RimeWithWeaselHandler::Initialize() {
 }
 
 void RimeWithWeaselHandler::Finalize() {
+  _ResetBambooPhrase();
   _BambooInjectStop();
   _SetActiveSession(0);
   m_disabled = true;
@@ -228,6 +231,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
 }
 
 DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
+  _ResetBambooPhrase();
   if (m_ui)
     m_ui->Hide();
   if (m_disabled)
@@ -282,6 +286,73 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   if (m_disabled)
     return FALSE;
   RimeSessionId session_id = to_session_id(ipc_id);
+  // BambooIME（n51）: 打字练习面板可见且练习开启时，字母 / Backspace / 空格 /
+  // Enter 的按下事件先交给练习面板，不进入 Rime，也不触发候选窗。
+  // 带 Ctrl/Alt/Win 等修饰的组合键、按键抬起、其他标点一律放行。
+  // 面板打开时置位的 clear 请求在此（IPC 线程里）消费一次，清掉残留组合。
+  if (bamboo::practice::PracticeGateActive()) {
+    if (bamboo::practice::TakePracticeClearRequest()) {
+      rime_api->clear_composition(session_id);
+    }
+    const unsigned mask = keyEvent.mask;
+    if (!(mask & (ibus::RELEASE_MASK | ibus::CONTROL_MASK | ibus::ALT_MASK |
+                  ibus::SUPER_MASK | ibus::META_MASK | ibus::LOCK_MASK))) {
+      const unsigned code = keyEvent.keycode;
+      wchar_t letter = 0;
+      int special = bamboo::practice::kPracticeKeyNone;
+      if (code >= 'a' && code <= 'z') {
+        letter = static_cast<wchar_t>(code);
+      } else if (code >= 'A' && code <= 'Z') {
+        letter = static_cast<wchar_t>(code - 'A' + 'a');
+      } else if (code == ibus::Keycode::BackSpace) {
+        special = bamboo::practice::kPracticeKeyBackspace;
+      } else if (code == ibus::Keycode::space) {
+        special = bamboo::practice::kPracticeKeySpace;
+      } else if (code == ibus::Keycode::Return) {
+        special = bamboo::practice::kPracticeKeyEnter;
+      }
+      if ((letter || special != bamboo::practice::kPracticeKeyNone) &&
+          bamboo::practice::InvokePracticeKeySink(letter, special)) {
+        _Respond(ipc_id, eat);
+        _UpdateUI(ipc_id);
+        _SetActiveSession(ipc_id);
+        return TRUE;
+      }
+    }
+  }
+  // BambooIME（n50）: 鼠标点了自定义短语后，TSF 会补发一个 VK_SELECT。
+  // 这个事件由这里消费并下发上屏结果；自定义短语不经过 Rime 词库。
+  // 如果补发的 Select 没来，下一次真实按键必须丢弃这笔待上屏文本，不能让
+  // 它意外延迟到很久以后才触发。按键释放事件不算新的按键。
+  if (m_bamboo_phrase.pending_commit &&
+      keyEvent.keycode != ibus::Keycode::Select &&
+      !(keyEvent.mask & ibus::RELEASE_MASK)) {
+    m_bamboo_phrase.pending_commit = false;
+    m_bamboo_phrase.pending_text.clear();
+  }
+  if (m_bamboo_phrase.pending_commit &&
+      keyEvent.keycode == ibus::Keycode::Select) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    _SetActiveSession(ipc_id);
+    return TRUE;
+  }
+  // BambooIME（n50）: 自定义短语候选的上下移动 / 数字 / 空格 / 回车。
+  // 只有实际显示着短语时才介入，普通 Rime 按键路径保持原样。
+  if (_TryBambooPhraseKey(session_id, keyEvent, ipc_id)) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    _SetActiveSession(ipc_id);
+    return TRUE;
+  }
+  // BambooIME（n38）: 外语学习快捷码 wy; 与退出码 tc;。放在 AI 助手之前，
+  // 保证 wy; 不会被任何已配置的旧 AI 触发码截走。
+  if (_TryBambooGlossaryKey(session_id, keyEvent)) {
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    _SetActiveSession(ipc_id);
+    return TRUE;
+  }
   // BambooIME（n16b）: AI 助手——组合键 / 触发码 / 双击发送键。命中时吞掉这一下。
   // n16j 起发送文字全在服务端取（账本拼句 / 注入线程读剪贴板），不再给 TSF 挂指令。
   if (_TryBambooAiKey(session_id, keyEvent)) {
@@ -336,6 +407,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
   DLOG(INFO) << "Commit composition: ipc_id = " << ipc_id;
   if (m_disabled)
     return;
+  _ResetBambooPhrase();
   rime_api->commit_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
   _SetActiveSession(ipc_id);
@@ -345,6 +417,7 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
   DLOG(INFO) << "Clear composition: ipc_id = " << ipc_id;
   if (m_disabled)
     return;
+  _ResetBambooPhrase();
   rime_api->clear_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
   _SetActiveSession(ipc_id);
@@ -357,6 +430,8 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
              << ", index = " << index;
   if (m_disabled)
     return;
+  if (_SelectBambooCandidate(index, to_session_id(ipc_id)))
+    return;
   rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
 }
 
@@ -366,6 +441,20 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
     EatLine eat) {
   DLOG(INFO) << "highlight candidate on current page, ipc_id = " << ipc_id
              << ", index = " << index;
+  if (m_bamboo_phrase.active &&
+      index < m_bamboo_phrase.injected + m_bamboo_phrase.native) {
+    m_bamboo_phrase.display_highlight = static_cast<int>(index);
+    if (index >= m_bamboo_phrase.injected) {
+      const size_t native_index = index - m_bamboo_phrase.injected;
+      if (native_index >= m_bamboo_phrase.native_indices.size())
+        return false;
+      rime_api->highlight_candidate_on_current_page(
+          to_session_id(ipc_id), m_bamboo_phrase.native_indices[native_index]);
+    }
+    _Respond(ipc_id, eat);
+    _UpdateUI(ipc_id);
+    return true;
+  }
   bool res = rime_api->highlight_candidate_on_current_page(
       to_session_id(ipc_id), index);
   _Respond(ipc_id, eat);
@@ -395,6 +484,7 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
 
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
+  _ResetBambooPhrase();
   if (m_ui)
     m_ui->Hide();
   _SetActiveSession(0);
@@ -513,6 +603,233 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.highlighted = ctx.menu.highlighted_candidate_index;
   cinfo.currentPage = ctx.menu.page_no;
   cinfo.is_last_page = ctx.menu.is_last_page;
+}
+
+void RimeWithWeaselHandler::_ResetBambooPhrase() {
+  m_bamboo_phrase.active = false;
+  m_bamboo_phrase.code.clear();
+  m_bamboo_phrase.hits.clear();
+  m_bamboo_phrase.injected = 0;
+  m_bamboo_phrase.native = 0;
+  m_bamboo_phrase.native_indices.clear();
+  m_bamboo_phrase.display_highlight = 0;
+  m_bamboo_phrase.last_native_highlight = -1;
+  m_bamboo_phrase.signature.clear();
+  m_bamboo_phrase.pending_commit = false;
+  m_bamboo_phrase.pending_text.clear();
+}
+
+bool RimeWithWeaselHandler::_ApplyBambooPhraseCandidates(
+    RimeContext& ctx,
+    bool is_composing,
+    weasel::CandidateInfo& cinfo,
+    RimeSessionId session_id) {
+  const bool enabled = m_bamboo_config.Get().phrase_enabled;
+  if (!enabled || !is_composing || !ctx.composition.preedit ||
+      !*ctx.composition.preedit) {
+    _ResetBambooPhrase();
+    return false;
+  }
+  // Match Rime's raw input, not the displayed preedit: schemas may rewrite the
+  // preedit (双拼提示、形码提示等) even though the entered code is the same.
+  std::wstring raw_input;
+  if (RIME_API_AVAILABLE(rime_api, get_input)) {
+    const char* raw_utf8 = rime_api->get_input(session_id);
+    if (raw_utf8) raw_input = u8tow(raw_utf8);
+  }
+  if (raw_input.empty()) raw_input = u8tow(ctx.composition.preedit);
+  const std::wstring code = bamboo::PhraseNormalizeCode(raw_input);
+  if (code.empty()) {
+    _ResetBambooPhrase();
+    return false;
+  }
+  // Android only decorates the first candidate page.
+  if (cinfo.currentPage != 0) {
+    _ResetBambooPhrase();
+    return false;
+  }
+  // Android: exact matches join the first page of native candidates; prefix
+  // matches are only shown while the native first page is empty.
+  std::vector<bamboo::PhraseHit> hits = m_bamboo_phrase_store.Lookup(
+      code, cinfo.candies.empty());
+  if (hits.empty()) {
+    _ResetBambooPhrase();
+    return false;
+  }
+
+  // Android drops native candidates whose text equals a matched custom phrase
+  // and shows all matched phrases first. Keep a display→original Rime index map
+  // so selection/highlighting still addresses the right native candidate.
+  std::vector<weasel::Text> native_candies;
+  std::vector<weasel::Text> native_comments;
+  std::vector<size_t> native_indices;
+  const int rime_highlight = cinfo.highlighted;
+  std::vector<std::wstring> hit_texts;
+  hit_texts.reserve(hits.size());
+  for (size_t i = 0; i < hits.size(); ++i)
+    hit_texts.push_back(escape_string(hits[i].text));
+  for (size_t i = 0; i < cinfo.candies.size(); ++i) {
+    if (std::find(hit_texts.begin(), hit_texts.end(), cinfo.candies[i].str) !=
+        hit_texts.end())
+      continue;
+    native_candies.push_back(cinfo.candies[i]);
+    native_comments.push_back(i < cinfo.comments.size() ? cinfo.comments[i]
+                                                       : weasel::Text());
+    native_indices.push_back(i);
+  }
+  const size_t native = native_candies.size();
+  std::wstring signature = code;
+  signature.push_back(L'\x1e');
+  signature.append(std::to_wstring(cinfo.currentPage));
+  signature.push_back(L'\x1f');
+  signature.append(std::to_wstring(cinfo.is_last_page ? 1 : 0));
+  for (size_t i = 0; i < hits.size(); ++i) {
+    signature.push_back(L'\x1e');
+    signature.append(hits[i].text);
+    signature.push_back(L'\x1f');
+    signature.append(hits[i].code);
+    signature.push_back(L'\x1f');
+    signature.append(std::to_wstring(hits[i].weight));
+  }
+  for (size_t i = 0; i < native_candies.size(); ++i) {
+    signature.push_back(L'\x1f');
+    signature.append(native_candies[i].str);
+    signature.push_back(L'\x1e');
+    signature.append(native_comments[i].str);
+  }
+
+  const bool same_list =
+      m_bamboo_phrase.active && m_bamboo_phrase.signature == signature;
+  const size_t total = hits.size() + native;
+  int display_highlight = 0;
+  if (same_list) {
+    display_highlight = m_bamboo_phrase.display_highlight;
+    if (rime_highlight != m_bamboo_phrase.last_native_highlight) {
+      // Rime moved its own highlight (e.g. hardware arrows that reached Rime).
+      // Map its original index back to the filtered display list.
+      display_highlight = 0;
+      for (size_t i = 0; i < native_indices.size(); ++i) {
+        if (static_cast<int>(native_indices[i]) == rime_highlight) {
+          display_highlight = static_cast<int>(hits.size() + i);
+          break;
+        }
+      }
+    }
+  }
+  if (display_highlight < 0) display_highlight = 0;
+  if (static_cast<size_t>(display_highlight) >= total)
+    display_highlight = static_cast<int>(total) - 1;
+
+  weasel::CandidateInfo decorated;
+  decorated.currentPage = cinfo.currentPage;
+  decorated.totalPages = cinfo.totalPages;
+  decorated.is_last_page = cinfo.is_last_page;
+  decorated.highlighted = display_highlight;
+  decorated.candies.reserve(total);
+  decorated.comments.reserve(total);
+  decorated.labels.reserve(total);
+  for (size_t i = 0; i < hits.size(); ++i) {
+    decorated.candies.emplace_back(escape_string(hits[i].text));
+    decorated.comments.emplace_back(escape_string(std::wstring(L"自定")));
+    decorated.labels.emplace_back(std::to_wstring((i + 1) % 10));
+  }
+  for (size_t i = 0; i < native_candies.size(); ++i) {
+    decorated.candies.push_back(native_candies[i]);
+    decorated.comments.push_back(native_comments[i]);
+    decorated.labels.emplace_back(
+        std::to_wstring((hits.size() + i + 1) % 10));
+  }
+  cinfo = std::move(decorated);
+  m_bamboo_phrase.active = true;
+  m_bamboo_phrase.code = code;
+  m_bamboo_phrase.hits = std::move(hits);
+  m_bamboo_phrase.injected = m_bamboo_phrase.hits.size();
+  m_bamboo_phrase.native = native;
+  m_bamboo_phrase.native_indices = std::move(native_indices);
+  m_bamboo_phrase.display_highlight = display_highlight;
+  m_bamboo_phrase.last_native_highlight = rime_highlight;
+  m_bamboo_phrase.signature = std::move(signature);
+  return true;
+}
+
+bool RimeWithWeaselHandler::_SelectBambooCandidate(size_t display_index,
+                                                   RimeSessionId session_id) {
+  if (!m_bamboo_phrase.active)
+    return false;
+  const size_t total = m_bamboo_phrase.injected + m_bamboo_phrase.native;
+  if (display_index >= total)
+    return false;
+  if (display_index < m_bamboo_phrase.injected) {
+    const std::wstring text = m_bamboo_phrase.hits[display_index].text;
+    _ResetBambooPhrase();
+    m_bamboo_phrase.pending_commit = true;
+    m_bamboo_phrase.pending_text = text;
+    rime_api->clear_composition(session_id);
+    return true;
+  }
+  const size_t native_index = display_index - m_bamboo_phrase.injected;
+  if (native_index >= m_bamboo_phrase.native_indices.size())
+    return false;
+  rime_api->select_candidate_on_current_page(
+      session_id, m_bamboo_phrase.native_indices[native_index]);
+  return true;
+}
+
+bool RimeWithWeaselHandler::_TryBambooPhraseKey(
+    RimeSessionId session_id,
+    const weasel::KeyEvent& keyEvent,
+    WeaselSessionId ipc_id) {
+  if (!m_bamboo_phrase.active || !m_bamboo_config.Get().phrase_enabled)
+    return false;
+  // Only plain keys. Leave Ctrl/Alt/Win shortcuts and key releases to the
+  // existing Rime path.
+  if ((keyEvent.mask & ~static_cast<UINT>(ibus::LOCK_MASK)) != 0)
+    return false;
+  const size_t total = m_bamboo_phrase.injected + m_bamboo_phrase.native;
+  if (total == 0)
+    return false;
+  const UINT key = keyEvent.keycode;
+  if (key == ibus::Keycode::Down || key == ibus::Keycode::Up) {
+    int next = m_bamboo_phrase.display_highlight +
+               (key == ibus::Keycode::Down ? 1 : -1);
+    if (next < 0 || static_cast<size_t>(next) >= total)
+      return false;
+    m_bamboo_phrase.display_highlight = next;
+    if (static_cast<size_t>(next) >= m_bamboo_phrase.injected) {
+      const size_t native_index =
+          static_cast<size_t>(next) - m_bamboo_phrase.injected;
+      if (native_index >= m_bamboo_phrase.native_indices.size())
+        return false;
+      rime_api->highlight_candidate_on_current_page(
+          session_id, m_bamboo_phrase.native_indices[native_index]);
+    }
+    (void)ipc_id;
+    return true;
+  }
+  int digit = -1;
+  if (key >= '1' && key <= '9') {
+    digit = static_cast<int>(key - '1');
+  } else if (key >= ibus::Keycode::KP_1 && key <= ibus::Keycode::KP_9) {
+    digit = static_cast<int>(key - ibus::Keycode::KP_1);
+  }
+  if (digit >= 0) {
+    if (static_cast<size_t>(digit) < total)
+      return _SelectBambooCandidate(static_cast<size_t>(digit), session_id);
+    return false;
+  }
+  if (key == ibus::Keycode::space || key == ibus::Keycode::Return ||
+      key == ibus::Keycode::KP_Enter) {
+    // Android only consumes space/Enter while a custom phrase is highlighted;
+    // a highlighted native candidate goes through Rime's normal key handling.
+    if (m_bamboo_phrase.display_highlight < 0 ||
+        static_cast<size_t>(m_bamboo_phrase.display_highlight) >=
+            m_bamboo_phrase.injected)
+      return false;
+    return _SelectBambooCandidate(static_cast<size_t>(
+                                      m_bamboo_phrase.display_highlight),
+                                  session_id);
+  }
+  return false;
 }
 
 void RimeWithWeaselHandler::StartMaintenance() {
@@ -806,15 +1123,15 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
   SessionStatus& session_status = get_session_status(ipc_id);
   RimeSessionId session_id = session_status.session_id;
   RIME_STRUCT(RimeCommit, commit);
-  if (rime_api->get_commit(session_id, &commit)) {
-    actions.push_back("commit");
-    std::wstring commit_text_w = escape_string(u8tow(commit.text));
-    body.append(L"commit=").append(commit_text_w).append(L"\n");
+  const bool has_rime_commit = rime_api->get_commit(session_id, &commit);
+  std::string rime_commit_text;
+  if (has_rime_commit) {
+    if (commit.text) rime_commit_text = commit.text;
     // BambooIME（n16a）: 所有经由 Rime 上屏的文字（候选、空格、标点、原始
     // 输入提交等）都记进回退账本，只用于「输入回退」，不作为 AI 来源。
     {
       std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
-      m_bamboo_ledger.Record(u8tow(commit.text));
+      m_bamboo_ledger.Record(u8tow(rime_commit_text));
     }
     // Statistics need the active schema, which is not part of RimeCommit.
     // Query it before freeing the commit; a missing status is recorded as
@@ -830,8 +1147,43 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       rime_api->free_status(&stats_status);
     }
     weasel::bamboo::stats::GlobalEngine().RecordRimeCommit(
-        commit.text, stats_schema_id, stats_schema_name);
+        rime_commit_text.c_str(), stats_schema_id, stats_schema_name);
     rime_api->free_commit(&commit);
+  }
+  // BambooIME（n50）: 自定义短语上屏。它与 RimeCommit 一样进入回退账本和
+  // 输入统计，但文本不经过当前方案；两者同时出现时合并为一个 commit 指令。
+  std::wstring phrase_commit;
+  if (m_bamboo_phrase.pending_commit) {
+    phrase_commit = m_bamboo_phrase.pending_text;
+    m_bamboo_phrase.pending_commit = false;
+    m_bamboo_phrase.pending_text.clear();
+  }
+  if (has_rime_commit || !phrase_commit.empty()) {
+    actions.push_back("commit");
+    body.append(L"commit=");
+    if (has_rime_commit)
+      body.append(escape_string(u8tow(rime_commit_text)));
+    if (!phrase_commit.empty()) {
+      body.append(escape_string(phrase_commit));
+      {
+        std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
+        m_bamboo_ledger.Record(phrase_commit);
+      }
+      std::string stats_schema_id;
+      std::string stats_schema_name;
+      RIME_STRUCT(RimeStatus, stats_status);
+      if (rime_api->get_status(session_id, &stats_status)) {
+        if (stats_status.schema_id)
+          stats_schema_id = stats_status.schema_id;
+        if (stats_status.schema_name)
+          stats_schema_name = stats_status.schema_name;
+        rime_api->free_status(&stats_status);
+      }
+      const std::string phrase_utf8 = wtou8(phrase_commit);
+      weasel::bamboo::stats::GlobalEngine().RecordRimeCommit(
+          phrase_utf8.c_str(), stats_schema_id, stats_schema_name);
+    }
+    body.append(L"\n");
   }
 
   bool is_composing = false;
@@ -874,6 +1226,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     if (has_candidates) {
       _GetCandidateInfo(cinfo, ctx);
     }
+    // Build the displayed candidate list first so inline preview and the
+    // serialized candidate list always agree, including custom phrases.
+    const bool has_phrase_candidates = _ApplyBambooPhraseCandidates(
+        ctx, is_composing, cinfo, session_id);
     if (is_composing) {
       const auto& preedit = ctx.composition.preedit;
       const auto& start = ctx.composition.sel_start;
@@ -929,7 +1285,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
               session_status.style.mark_text.empty()
                   ? std::wstring(L"*")
                   : session_status.style.mark_text;
-          for (auto i = 0; i < ctx.menu.num_candidates; i++) {
+          for (size_t i = 0; i < cinfo.candies.size(); i++) {
             std::wstring label_w;
             if (label_valid) {
               wchar_t buf_lbl[128];
@@ -940,13 +1296,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
             }
             std::wstring comment_w =
                 comment_valid ? cinfo.comments.at(i).str : std::wstring();
-            std::wstring prefix_w = (i != ctx.menu.highlighted_candidate_index)
-                                        ? std::wstring()
-                                        : mark_text_w;
+            std::wstring prefix_w =
+                (static_cast<int>(i) != cinfo.highlighted)
+                    ? std::wstring()
+                    : mark_text_w;
             body.append(L" ")
                 .append(prefix_w)
                 .append(escape_string(label_w))
-                .append(escape_string(u8tow(ctx.menu.candidates[i].text)))
+                .append(cinfo.candies.at(i).str)
                 .append(L" ")
                 .append(escape_string(comment_w));
           }
@@ -964,7 +1321,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         }
       }
     }
-    if (has_candidates) {
+    if (has_candidates || has_phrase_candidates) {
       std::wstringstream ss;
       boost::archive::text_woarchive oa(ss);
 
@@ -1697,15 +2054,20 @@ void RimeWithWeaselHandler::BambooNotice(DWORD notice, WeaselSessionId ipc_id) {
   _BambooNotice(static_cast<unsigned>(notice));
 }
 
-void RimeWithWeaselHandler::BambooRecord(LPWSTR buffer) {
+void RimeWithWeaselHandler::BambooRecord(LPWSTR buffer, DWORD kind) {
   if (!buffer)
     return;
   std::wstring text(buffer);
   if (!text.empty()) {
+    // n45：原样记账，不做 CRLF 归一（宿主文档里 \n 就是 1 个单元；n44 的
+    // CRLF 归一每个换行多算 1 个，多行词条会多删）。此前少 6 个字符是
+    // PipeChannel 正文偏移造成，已在通道层修正，buffer 即完整上屏文本。
     std::lock_guard<std::mutex> ledger_lock(m_bamboo_ledger_mutex);
     m_bamboo_ledger.Record(text);
-    LOG(INFO) << "bamboo external record: units=" << text.size();
-    weasel::bamboo::stats::GlobalEngine().RecordVoice(text);
+    LOG(INFO) << "bamboo external record: kind=" << kind
+              << " units=" << text.size();
+    if (kind == WEASEL_IPC_BAMBOO_RECORD_VOICE)
+      weasel::bamboo::stats::GlobalEngine().RecordVoice(text);
   }
 }
 
@@ -2122,6 +2484,119 @@ void RimeWithWeaselHandler::_BambooNoticeText(const std::wstring& text) {
   LOG(INFO) << "bamboo notice text: units=" << text.size();
   if (_BambooNoticeCallback)
     _BambooNoticeCallback(text);
+}
+
+// BambooIME（n38）: 外语学习快捷码。wy; 切换并持久化设置里的「启用外语学习」
+// （与设置页复选框同一状态，写入 bamboo-ext.conf 的 glossary.enabled）；tc;（AI
+// 退出码）在 AI 模式或外语学习已开启时把两者一并退出。
+bool RimeWithWeaselHandler::_TryBambooGlossaryKey(
+    RimeSessionId session_id, const weasel::KeyEvent& keyEvent) {
+  const unsigned mask = keyEvent.mask;
+  if (mask & (bb::kAiMaskRelease | bb::kAiMaskControl | bb::kAiMaskAlt |
+              bb::kAiMaskSuper | bb::kAiMaskMeta | bb::kAiMaskLock))
+    return false;
+  if (keyEvent.keycode < 0x21 || keyEvent.keycode > 0x7e)
+    return false;
+  const wchar_t typed = static_cast<wchar_t>(keyEvent.keycode);
+  if (typed != L';')
+    return false;
+
+  std::wstring raw;
+  if (RIME_API_AVAILABLE(rime_api, get_input)) {
+    const char* raw_utf8 = rime_api->get_input(session_id);
+    if (raw_utf8 && raw_utf8[0])
+      raw = u8tow(raw_utf8);
+  }
+  if (raw.empty())
+    return false;
+
+  if (bb::MatchesGlossaryToggleCode(raw, typed)) {
+    const bb::ExtConfig& before = m_bamboo_config.Get();
+    const bool enabled = !before.glossary.enabled;
+    const bool other_on = before.wenquxing.enabled;
+    rime_api->clear_composition(session_id);
+    bool ok = bb::WriteGlossaryEnabled(enabled);
+    if (ok && enabled && other_on)
+      ok = bb::WriteWenquxingEnabled(false);
+    if (ok) {
+      m_bamboo_config.Invalidate();
+      if (enabled && other_on)
+        _BambooNoticeText(L"外语学习已开启（wy;），文曲星已关闭");
+      else
+        _BambooNotice(enabled ? bb::kNoticeGlossaryOn : bb::kNoticeGlossaryOff);
+    } else {
+      _BambooNotice(bb::kNoticeGlossarySaveFailed);
+    }
+    return true;
+  }
+
+  if (bb::MatchesWenquxingToggleCode(raw, typed)) {
+    const bb::ExtConfig& before = m_bamboo_config.Get();
+    const bool enabled = !before.wenquxing.enabled;
+    const bool other_on = before.glossary.enabled;
+    rime_api->clear_composition(session_id);
+    bool ok = bb::WriteWenquxingEnabled(enabled);
+    if (ok && enabled && other_on)
+      ok = bb::WriteGlossaryEnabled(false);
+    if (ok) {
+      m_bamboo_config.Invalidate();
+      if (enabled && other_on)
+        _BambooNoticeText(L"文曲星已开启（mj;），外语学习已关闭");
+      else
+        _BambooNotice(enabled ? bb::kNoticeWenquxingOn : bb::kNoticeWenquxingOff);
+    } else {
+      _BambooNotice(bb::kNoticeWenquxingSaveFailed);
+    }
+    return true;
+  }
+
+  const bb::ExtConfig& cfg = m_bamboo_config.Get();
+  const bool armed = !m_bamboo_ai_armed.empty();
+  const bool glossary_on = cfg.glossary.enabled;
+  const bool wenquxing_on = cfg.wenquxing.enabled;
+  if (!bb::MatchesAiCode(cfg.ai.exit_code, raw, typed))
+    return false;
+  // 没有可退出的模式时不在这里接管：AI 助手启用时沿用原来的「当前没有开启
+  // AI 模式」提示，未启用时 tc; 不拦键。
+  if (!armed && !glossary_on && !wenquxing_on)
+    return false;
+
+  rime_api->clear_composition(session_id);
+  if (armed) {
+    m_bamboo_ai_armed.clear();
+    m_bamboo_ai_last_tap = 0;
+  }
+  bool glossary_off = true;
+  if (glossary_on) {
+    glossary_off = bb::WriteGlossaryEnabled(false);
+    if (glossary_off)
+      m_bamboo_config.Invalidate();
+  }
+  bool wenquxing_off = true;
+  if (wenquxing_on) {
+    wenquxing_off = bb::WriteWenquxingEnabled(false);
+    if (wenquxing_off)
+      m_bamboo_config.Invalidate();
+  }
+  if (!glossary_off)
+    _BambooNotice(bb::kNoticeGlossarySaveFailed);
+  else if (!wenquxing_off)
+    _BambooNotice(bb::kNoticeWenquxingSaveFailed);
+  else if (armed && glossary_on && wenquxing_on)
+    _BambooNotice(bb::kNoticeAllModesOffWenquxing);
+  else if (armed && glossary_on)
+    _BambooNotice(bb::kNoticeAllModesOff);
+  else if (armed && wenquxing_on)
+    _BambooNoticeText(L"已退出 AI 模式与文曲星");
+  else if (glossary_on && wenquxing_on)
+    _BambooNoticeText(L"已退出外语学习与文曲星");
+  else if (armed)
+    _BambooNotice(bb::kNoticeAiModeOff);
+  else if (glossary_on)
+    _BambooNotice(bb::kNoticeGlossaryOff);
+  else
+    _BambooNotice(bb::kNoticeWenquxingOff);
+  return true;
 }
 
 bool RimeWithWeaselHandler::_TryBambooAiKey(RimeSessionId session_id,

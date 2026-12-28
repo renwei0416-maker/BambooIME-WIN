@@ -35,6 +35,7 @@ class ClientImpl {
   // BambooIME 扩展功能（n16a 输入回退）
   bool BambooRevertResult(int deleted);
   bool BambooNotice(DWORD notice);
+  bool BambooRecord(const std::wstring& text, DWORD kind);
   // BambooIME 扩展功能（n16b AI 助手）
   bool BambooAiText(const std::wstring& text);
   DWORD BambooAiPoll(std::wstring* result);

@@ -444,7 +444,7 @@ DWORD ServerImpl::OnBambooRecord(WEASEL_IPC_COMMAND uMsg,
                                  DWORD lParam) {
   if (m_pRequestHandler)
     m_pRequestHandler->BambooRecord(
-        reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()));
+        reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()), wParam);
   return 0;
 }
 
@@ -551,7 +551,11 @@ void PipeServer::_ProcessPipeThread(HANDLE pipe, ServerHandler const& handler) {
   try {
     for (;;) {
       Res msg;
-      _Receive(pipe, &msg, sizeof(msg));
+      // n45：正文写入位置必须与 ReceiveBuffer() 的偏移（_ResSize =
+      // sizeof(PipeMessage) = sizeof(Res)）一致，否则正文开头 6 个 UTF-16
+      // 单元被丢弃。模板参数名 _ResSize 在派生类成员里不可见，这里写
+      // sizeof(Res)。
+      _Receive(pipe, &msg, sizeof(msg), sizeof(Res));
       handler(msg, [this, pipe](Msg resp) { _Send(pipe, resp); });
     }
   } catch (...) {

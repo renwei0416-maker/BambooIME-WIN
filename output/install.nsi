@@ -12,7 +12,7 @@ Unicode true
 ; General
 
 !ifndef WEASEL_VERSION
-!define WEASEL_VERSION 0.0.4
+!define WEASEL_VERSION 0.0.5
 !endif
 
 !ifndef WEASEL_BUILD
@@ -267,7 +267,11 @@ Section "BambooIME"
   IfFileExists "$INSTDIR\BambooVoice.exe" 0 +2
   ExecWait '"$INSTDIR\BambooVoice.exe" /quit'
 
-  SetOverwrite try
+  ; The settings window runs from this directory and locks its exe.
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM BambooSettings.exe'
+  Pop $R4
+
+  SetOverwrite on
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
 
@@ -344,6 +348,9 @@ Section "BambooIME"
   SetOutPath $INSTDIR\data\opencc
   File "data\opencc\*.json"
   File "data\opencc\*.ocd*"
+  ; wenquxing built-in word packs (BWX1)
+  SetOutPath $INSTDIR\data\wenquxing
+  File "data\wenquxing\*.bwx"
 
   ; BambooIME built-in profile and paired light/dark themes.
   SetOutPath $INSTDIR\seed\profiles
@@ -353,6 +360,9 @@ Section "BambooIME"
   File "..\bamboo\seed\input\*.zip"
   SetOutPath $INSTDIR\seed\themes
   File "..\output\seed\themes\*.yaml"
+  ; BambooIME 打字练习码表（与 Android 版同源，只读）
+  SetOutPath $INSTDIR\bamboo\practice
+  File /r "..\bamboo\practice\*.*"
 
   SetOutPath $INSTDIR
 
@@ -422,6 +432,14 @@ Section "BambooIME"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "BambooIMEServer" "$INSTDIR\WeaselServer.exe"
   ; Start the BambooIME server
   Exec "$INSTDIR\WeaselServer.exe"
+
+  ; The TSF text service loads the UI DLL into every program using the input
+  ; method. Restart those programs so the new build is active right away.
+  ${If} $R2 == "/s"
+    ExecWait '"$INSTDIR\WeaselSetup.exe" /restart-hosts /silent'
+  ${Else}
+    ExecWait '"$INSTDIR\WeaselSetup.exe" /restart-hosts'
+  ${EndIf}
 
 SectionEnd
 

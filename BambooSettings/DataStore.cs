@@ -284,6 +284,14 @@ namespace BambooIME
         public static List<string> EnsureInit()
         {
             List<string> log = new List<string>();
+            // 只有全新的数据根才自动释放内置方案与主题。旧数据根不因缺少某个目录或方案而重新释放；
+            // 删除过的方案、主题也不在后续启动时被悄悄恢复。升级统一走显式更新并先备份。
+            bool freshRoot = !Directory.Exists(Root);
+            if (!freshRoot)
+            {
+                try { freshRoot = !Directory.EnumerateFileSystemEntries(Root).GetEnumerator().MoveNext(); }
+                catch { freshRoot = false; }
+            }
             Directory.CreateDirectory(Root);
             Directory.CreateDirectory(ThemesDir);
             Directory.CreateDirectory(InternalDir);
@@ -291,7 +299,7 @@ namespace BambooIME
             Directory.CreateDirectory(LogsDir);
             string seed = Path.Combine(InstallDir, "seed");
             string seedProfiles = Path.Combine(seed, "profiles");
-            if (Directory.Exists(seedProfiles))
+            if (freshRoot && Directory.Exists(seedProfiles))
             {
                 foreach (DirectoryInfo dir in new DirectoryInfo(seedProfiles).GetDirectories())
                 {
@@ -303,7 +311,7 @@ namespace BambooIME
                 }
             }
             string seedThemes = Path.Combine(seed, "themes");
-            if (Directory.Exists(seedThemes))
+            if (freshRoot && Directory.Exists(seedThemes))
             {
                 foreach (DirectoryInfo dir in new DirectoryInfo(seedThemes).GetDirectories())
                 {
@@ -352,6 +360,12 @@ namespace BambooIME
                 state["active_theme"] = theme;
             }
             SaveState(state);
+            try
+            {
+                // 标记只用于记录“此数据根已初始化”；是否首次释放由上面的 freshRoot 当次判断决定。
+                File.WriteAllText(Path.Combine(InternalDir, "seed-released"), freshRoot ? "seeded\r\n" : "existing\r\n", new UTF8Encoding(false));
+            }
+            catch (Exception ex) { log.Add("记录初始化标记失败：" + ex.Message); }
             if (!HasRootOverride)
             {
                 RegistryValue.Set("BambooRoot", Root);

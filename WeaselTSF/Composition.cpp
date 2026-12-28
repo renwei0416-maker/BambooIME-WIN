@@ -9,9 +9,11 @@ class CStartCompositionEditSession : public CEditSession {
  public:
   CStartCompositionEditSession(com_ptr<WeaselTSF> pTextService,
                                com_ptr<ITfContext> pContext,
-                               BOOL fCUASWorkaroundEnabled)
+                               BOOL fCUASWorkaroundEnabled,
+                               bool glossaryRestart = false)
       : CEditSession(pTextService, pContext) {
     _fCUASWorkaroundEnabled = fCUASWorkaroundEnabled;
+    _glossaryRestart = glossaryRestart;
   }
 
   /* ITfEditSession */
@@ -19,56 +21,68 @@ class CStartCompositionEditSession : public CEditSession {
 
  private:
   BOOL _fCUASWorkaroundEnabled;
+  bool _glossaryRestart;
 };
 
 STDMETHODIMP CStartCompositionEditSession::DoEditSession(TfEditCookie ec) {
   HRESULT hr = E_FAIL;
   com_ptr<ITfInsertAtSelection> pInsertAtSelection;
   com_ptr<ITfRange> pRangeComposition;
-  if (_pContext->QueryInterface(IID_ITfInsertAtSelection,
-                                (LPVOID*)&pInsertAtSelection) != S_OK)
-    return hr;
-  if (pInsertAtSelection->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, NULL, 0,
-                                                &pRangeComposition) != S_OK)
-    return hr;
+  do {
+    if (_pContext->QueryInterface(IID_ITfInsertAtSelection,
+                                  (LPVOID*)&pInsertAtSelection) != S_OK)
+      break;
+    if (pInsertAtSelection->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, NULL, 0,
+                                                  &pRangeComposition) != S_OK)
+      break;
 
-  com_ptr<ITfContextComposition> pContextComposition;
-  com_ptr<ITfComposition> pComposition;
-  if (_pContext->QueryInterface(IID_ITfContextComposition,
-                                (LPVOID*)&pContextComposition) != S_OK)
-    return hr;
-  if ((pContextComposition->StartComposition(
-           ec, pRangeComposition, _pTextService, &pComposition) == S_OK) &&
-      (pComposition != NULL)) {
-    _pTextService->_SetComposition(pComposition);
+    com_ptr<ITfContextComposition> pContextComposition;
+    com_ptr<ITfComposition> pComposition;
+    if (_pContext->QueryInterface(IID_ITfContextComposition,
+                                  (LPVOID*)&pContextComposition) != S_OK)
+      break;
+    if ((pContextComposition->StartComposition(
+             ec, pRangeComposition, _pTextService, &pComposition) == S_OK) &&
+        (pComposition != NULL)) {
+      _pTextService->_SetComposition(pComposition);
 
-    /* set selection */
-    TF_SELECTION tfSelection;
-    pRangeComposition->Collapse(ec, TF_ANCHOR_END);
-    tfSelection.range = pRangeComposition;
-    tfSelection.style.ase = TF_AE_NONE;
-    tfSelection.style.fInterimChar = FALSE;
-    _pContext->SetSelection(ec, 1, &tfSelection);
+      /* set selection */
+      TF_SELECTION tfSelection;
+      pRangeComposition->Collapse(ec, TF_ANCHOR_END);
+      tfSelection.range = pRangeComposition;
+      tfSelection.style.ase = TF_AE_NONE;
+      tfSelection.style.fInterimChar = FALSE;
+      _pContext->SetSelection(ec, 1, &tfSelection);
 
-    // The old composition's range is still visible while its asynchronous
-    // end session is pending. Position only after the new composition has
-    // actually been created, not from the response handler's stale range.
-    _pTextService->_UpdateCompositionWindow(_pContext);
-  }
+      // The old composition's range is still visible while its asynchronous
+      // end session is pending. Position only after the new composition has
+      // actually been created, not from the response handler's stale range.
+      _pTextService->_UpdateCompositionWindow(_pContext);
+    }
+  } while (false);
 
+  // 外语学习连续取词：无论这次新建组合成功与否，都要结束这一串提交。
+  if (_glossaryRestart && _pTextService)
+    _pTextService->_OnGlossaryCompositionReady();
   return hr;
 }
 
 void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext,
-                                  BOOL fCUASWorkaroundEnabled) {
+                                  BOOL fCUASWorkaroundEnabled,
+                                  bool glossaryRestart) {
   com_ptr<CStartCompositionEditSession> pStartCompositionEditSession;
   pStartCompositionEditSession.Attach(
-      new CStartCompositionEditSession(this, pContext, fCUASWorkaroundEnabled));
+      new CStartCompositionEditSession(this, pContext, fCUASWorkaroundEnabled,
+                                       glossaryRestart));
   _cand->StartUI();
   if (pStartCompositionEditSession != nullptr) {
     HRESULT hr;
     pContext->RequestEditSession(_tfClientId, pStartCompositionEditSession,
                                  TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
+    // 请求失败时编辑会话不会执行，必须在这里释放等待标志，否则后续点击会
+    // 一直被当成"等待中的点击"。
+    if (glossaryRestart && FAILED(hr))
+      _OnGlossaryCompositionReady();
   }
 }
 
@@ -335,10 +349,12 @@ class CInsertTextEditSession : public CEditSession {
   CInsertTextEditSession(com_ptr<WeaselTSF> pTextService,
                          com_ptr<ITfContext> pContext,
                          com_ptr<ITfComposition> pComposition,
-                         const std::wstring& text)
+                         const std::wstring& text,
+                         bool recordGlossary)
       : CEditSession(pTextService, pContext),
         _text(text),
-        _pComposition(pComposition) {}
+        _pComposition(pComposition),
+        _recordGlossary(recordGlossary) {}
 
   /* ITfEditSession */
   STDMETHODIMP DoEditSession(TfEditCookie ec);
@@ -346,6 +362,7 @@ class CInsertTextEditSession : public CEditSession {
  private:
   std::wstring _text;
   com_ptr<ITfComposition> _pComposition;
+  bool _recordGlossary;
 };
 
 STDMETHODIMP CInsertTextEditSession::DoEditSession(TfEditCookie ec) {
@@ -371,16 +388,22 @@ STDMETHODIMP CInsertTextEditSession::DoEditSession(TfEditCookie ec) {
 
   _pContext->SetSelection(ec, 1, &tfSelection);
 
+  // 词条区点击上屏的文字不经过 Rime 提交路径，写入成功后在这里记入回退账本。
+  if (_recordGlossary)
+    _pTextService->_BambooClientGlossaryRecord(_text);
+
   return hRet;
 }
 
 BOOL WeaselTSF::_InsertText(com_ptr<ITfContext> pContext,
-                            const std::wstring& text) {
+                            const std::wstring& text,
+                            bool record_glossary) {
   CInsertTextEditSession* pEditSession;
   HRESULT hr;
 
   if ((pEditSession = new CInsertTextEditSession(this, pContext, _pComposition,
-                                                 text)) != NULL) {
+                                                 text, record_glossary)) !=
+      NULL) {
     pContext->RequestEditSession(_tfClientId, pEditSession,
                                  TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
     pEditSession->Release();
@@ -389,9 +412,65 @@ BOOL WeaselTSF::_InsertText(com_ptr<ITfContext> pContext,
   return TRUE;
 }
 
+void WeaselTSF::_CommitGlossaryWord(const std::wstring& word,
+                                    bool continuous) {
+  if (word.empty() || !_pEditSessionContext || !_pComposition)
+    return;
+
+  if (_glossaryChainPending) {
+    // 上一次点击的"写入→结束旧组合→新建空组合"会话尚未执行完：此时
+    // _pComposition 仍指向即将/已经结束的旧组合，立刻再写会落进旧范围。
+    // 只记录最近一次点击及其模式，等新组合就绪后由
+    // _OnGlossaryCompositionReady() 提交。
+    _glossaryPendingWord = word;
+    _glossaryPendingContinuous = continuous;
+    return;
+  }
+
+  if (continuous) {
+    // 连续取词：把点击的词写进当前组合并结束这段 TSF 组合，随后在同一位置
+    // 开一段空组合；Rime 的输入状态与候选窗保留，下一词仍可继续点。
+    _glossaryChainPending = true;
+    _glossaryPendingWord.clear();
+    _InsertText(_pEditSessionContext, word, true);
+    _EndComposition(_pEditSessionContext, false, false);
+    _StartComposition(
+        _pEditSessionContext,
+        _fCUASWorkaroundEnabled && !_cand->style().inline_preedit, true);
+    _committed = TRUE;
+    return;
+  }
+
+  // 默认取词：结束本次输入。先清 Rime 的组合状态，再把词直接写进 TSF
+  // 组合范围并结束组合（词成为普通上屏文本，不经过剪贴板或模拟按键）。
+  m_client.ClearComposition();
+  _InsertText(_pEditSessionContext, word, true);
+  _status.composing = false;
+  _hasPendingUI = false;
+  _EndComposition(_pEditSessionContext, false, true);
+  _committed = TRUE;
+}
+
+void WeaselTSF::_OnGlossaryCompositionReady() {
+  if (!_glossaryChainPending)
+    return;
+  _glossaryChainPending = false;
+  if (_glossaryPendingWord.empty())
+    return;
+  std::wstring word;
+  word.swap(_glossaryPendingWord);
+  bool continuous = _glossaryPendingContinuous;
+  // 等待期间用户又按了键/焦点切走：Rime 状态可能已变，丢弃这次迟到点击。
+  if (!_status.composing || !_pComposition || !_pEditSessionContext)
+    return;
+  _CommitGlossaryWord(word, continuous);
+}
+
 void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext) {
   HRESULT hr;
 
+  // 新的按键/焦点更新到达：不再补交上一串连续取词里排队的点击。
+  _glossaryPendingWord.clear();
   _pEditSessionContext = pContext;
 
   _pEditSessionContext->RequestEditSession(

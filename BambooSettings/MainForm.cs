@@ -17,6 +17,11 @@ namespace BambooIME
         public readonly Palette P;
         public int Radius = 8;
         public bool DrawBorder = true;
+        // n46：可选的自定义卡片底色/描边。留空沿用 Palette.Surface/Border，
+        // 供文曲星页的「重要按键提示」卡片做成强调样式。
+        public System.Drawing.Color? FillColor;
+        public System.Drawing.Color? BorderColor;
+        public float BorderWidth = 1f;
         public CardPanel(Palette palette, int padding)
         {
             P = palette;
@@ -31,8 +36,8 @@ namespace BambooIME
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(P.Bg);
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            UiKit.FillRound(g, P.Surface, r, Radius);
-            if (DrawBorder) UiKit.DrawRound(g, P.Border, r, Radius, 1f);
+            UiKit.FillRound(g, FillColor ?? P.Surface, r, Radius);
+            if (DrawBorder) UiKit.DrawRound(g, BorderColor ?? P.Border, r, Radius, BorderWidth);
             base.OnPaint(e);
         }
     }
@@ -432,6 +437,9 @@ namespace BambooIME
             try { BeginInvoke(new Action(delegate { reloadPending = false; State = DataStore.LoadState(); RebuildUi(); })); }
             catch { reloadPending = false; }
         }
+
+        /// <summary>由方案页发起的一次性请求：打开向导并进入万象 Pro 的显式更新流程。</summary>
+        public bool WanxiangProUpdateRequested;
 
         /// <summary>重载当前页面后恢复同一页面的纵向滚动位置，用于只改变页内展开状态的刷新。</summary>
         public void RequestReloadKeepScroll()

@@ -8,16 +8,16 @@ namespace BambooIME
 {
     public static class Pages
     {
-        public const int LastIndex = 21;
+        public const int LastIndex = 26;
 
         /// <summary>六个导航分组包含的页面索引（与 Sidebar 的六个入口一一对应）。</summary>
         public static readonly int[][] Groups =
         {
             new[] { 0, 1, 8 },
-            new[] { 2, 5 },
+            new[] { 2, 5, 24, 26 },
             new[] { 3, 4, 11 },
             new[] { 6, 9, 10, 7 },
-            new[] { 12, 13, 14, 15, 16, 17, 18, 19 },
+            new[] { 12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 25 },
             new[] { 20, 21 }
         };
 
@@ -57,6 +57,11 @@ namespace BambooIME
                 case 19: return "截图";
                 case 20: return "输入报告";
                 case 21: return "统计设置";
+                case 22: return "外语学习";
+                case 23: return "文曲星";
+                case 24: return "自定义短语";
+                case 25: return "打字练习";
+                case 26: return "符号面板";
                 default: return "更新与关于";
             }
         }
@@ -86,6 +91,11 @@ namespace BambooIME
                 case 19: return "框选屏幕区域，复制到剪贴板或保存为 PNG：默认动作、保存位置与快捷键。";
                 case 20: return "看见每一次敲击的节奏：仅本机统计，不记录输入原文。";
                 case 21: return "输入统计只保存在这台电脑；随时暂停、导出或清空。";
+                case 22: return "拼写时在候选窗下方看外语词条；英、日词库按需下载，点词即可上屏。";
+                case 23: return "拼写时在候选窗下方看诗词名句词条：摘要、展开全文、点正文上屏；10 个词包随安装包内置。";
+                case 24: return "不论当前使用哪个输入方案，编码匹配时短语排在候选第一位；可添加、修改、导入和导出短语。";
+                case 25: return "三角菜单唤出独立练习面板：双拼或辅码两种模式、按字频或随机出题，答对自动下一题，面板可拖动、可隐藏。";
+                case 26: return "为符号面板的「表情」页下载 Noto Color Emoji：双源测速、校验后安装，新表情不再显示为方框。";
                 default: return "从 BambooIME 自有发布源获取新版本。";
             }
         }
@@ -115,6 +125,11 @@ namespace BambooIME
                 case 19: return new ScreenshotPage(form);
                 case 20: return new StatsReportPage(form);
                 case 21: return new StatsSettingsPage(form);
+                case 22: return new GlossaryPage(form);
+                case 23: return new WenquxingPage(form);
+                case 24: return new CustomPhrasePage(form);
+                case 25: return new PracticePage(form);
+                case 26: return new SymbolPanelPage(form);
                 default: return new UpdatesPage(form);
             }
         }

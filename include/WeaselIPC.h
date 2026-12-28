@@ -50,6 +50,13 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_LAST_COMMAND
 };
 
+// WEASEL_IPC_BAMBOO_RECORD 的 wParam。
+// VOICE：语音上屏（同时计入语音统计）；GLOSSARY：候选窗词条区点击上屏（只记回退账本）。
+enum WEASEL_IPC_BAMBOO_RECORD_KIND {
+  WEASEL_IPC_BAMBOO_RECORD_VOICE = 0,
+  WEASEL_IPC_BAMBOO_RECORD_GLOSSARY = 1
+};
+
 // Posted by WeaselTrayIcon to the server window so that Shell_NotifyIcon runs
 // on the server message thread instead of a pipe worker thread.
 #define WM_WEASEL_SERVICE_NOTIFY (WEASEL_IPC_LAST_COMMAND + 200)
@@ -104,7 +111,8 @@ struct RequestHandler {
   virtual void BambooRevertResult(int deleted, DWORD session_id) {}
   virtual void BambooNotice(DWORD notice, DWORD session_id) {}
   // buffer 是管道请求正文（UTF-16、\0 结尾）：需要写入回退账本的已上屏文字。
-  virtual void BambooRecord(LPWSTR buffer) {}
+  // kind 为 WEASEL_IPC_BAMBOO_RECORD_KIND。
+  virtual void BambooRecord(LPWSTR buffer, DWORD kind) {}
   // BambooIME 扩展功能（n16b AI 助手）。
   // buffer 是 TSF 读到的「光标前文本（有选区时为选中文本）」，UTF-16、\0 结尾。
   virtual void BambooAiText(LPWSTR buffer, DWORD session_id) {}
@@ -183,6 +191,8 @@ class Client {
   // BambooIME 扩展功能（n16a 输入回退）
   bool BambooRevertResult(int deleted);
   bool BambooNotice(DWORD notice);
+  // 把已上屏文字写入服务端回退账本；kind 为 WEASEL_IPC_BAMBOO_RECORD_KIND。
+  bool BambooRecord(const std::wstring& text, DWORD kind);
   // BambooIME 扩展功能（n16b AI 助手）：把光标前文本交给服务端取「最后一句」。
   bool BambooAiText(const std::wstring& text);
   // 轮询 AI 结果：kAiPollIdle / kAiPollWait / kAiPollResult（*result 有效）。

@@ -80,6 +80,9 @@ class SymbolPanel {
   static int RunInjectTest();
   // Renders PNG previews of the main panel states into `directory`.
   static int RunSnapshot(const std::wstring& directory);
+  // Renders and shapes every emoji-page item against the active font source
+  // (isolated BAMBOOIME_ROOT required) and writes pixel/shaping statistics.
+  static int RunEmojiTest(const std::wstring& directory);
 
  private:
   static const UINT WM_SYMBOL_DISMISS = WM_APP + 0x540;

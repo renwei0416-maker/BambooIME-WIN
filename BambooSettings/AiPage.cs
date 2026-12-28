@@ -364,6 +364,11 @@ namespace BambooIME
                     return false;
                 }
                 if (!ids.Add(m.Id)) { message = "模式标识重复：" + m.Id + "。每个模式的标识必须不同。"; return false; }
+                if (ExtConfig.IsGlossaryReservedTrigger(m.Code))
+                {
+                    message = who + "的触发码 wy; 与 mj; 为保留的开关快捷码（外语学习 / 文曲星），不可配置。请改用其它触发码。";
+                    return false;
+                }
                 if (!ExtConfig.IsValidAiTrigger(m.Code))
                 {
                     message = who + "的触发码无效：需为 2–24 个可打印英文字符或符号，不能含空格，例如 rs;。";
@@ -518,12 +523,22 @@ namespace BambooIME
             }
 
             string exitCode = (_txtExitCode.Text ?? "").Trim().ToLowerInvariant();
+            if (ExtConfig.IsGlossaryReservedTrigger(exitCode))
+            {
+                Form.ShowError("退出码无效", "wy; 与 mj; 为保留的开关快捷码（外语学习 / 文曲星），不能用作退出码。");
+                return;
+            }
             if (!ExtConfig.IsValidAiTrigger(exitCode))
             {
                 Form.ShowError("退出码无效", "退出码需为 2–24 个可打印英文字符或符号，例如 tc;。");
                 return;
             }
             string clipCode = (_txtClipCode.Text ?? "").Trim().ToLowerInvariant();
+            if (ExtConfig.IsGlossaryReservedTrigger(clipCode))
+            {
+                Form.ShowError("剪贴板码无效", "wy; 与 mj; 为保留的开关快捷码（外语学习 / 文曲星），不能用作剪贴板码。");
+                return;
+            }
             if (!ExtConfig.IsValidAiTrigger(clipCode))
             {
                 Form.ShowError("剪贴板码无效", "剪贴板码需为 2–24 个可打印英文字符或符号，例如 jt;。");

@@ -62,6 +62,10 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
     else
       return false;
   }
+  // n42 文曲星「，」「。」：返回 true 表示该键已被候选窗消费（不上传 Rime）。
+  bool HandleWenquxingPunctuation(wchar_t ch) {
+    return _ui && _ui->HandleWenquxingPunctuation(ch);
+  }
 
   weasel::UIStyle& style();
 

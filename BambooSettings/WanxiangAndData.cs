@@ -16,6 +16,7 @@ namespace BambooIME
         private Timer _modelTimer;
         private string _modelTarget;
         private string _lastModelRender = "";
+        private Label _updateStatus;
 
         public WanxiangPage(MainForm form) : base(form)
         {
@@ -55,6 +56,8 @@ namespace BambooIME
             };
             openFolder.Click += delegate { RimeBridge.OpenFolder(_info.DirectoryPath); };
             wizard.Click += delegate { Form.Navigate(2); };
+
+            BuildUpdateCard();
 
             // ── 万象模型（n16k）───────────────────────────────────────
             // 模型跟着当前启用的方案包走：只有 wanxiang-base / wanxiang-pro 使用万象 LTS 语法模型，
@@ -200,7 +203,58 @@ namespace BambooIME
             };
 
             CardPanel note = NewCard(110);
-            AddWrap(note, "预装 wanxiang-base 取自 BambooIME Android 版的万象拼音基础包；来源与许可见方案目录中的 bamboo-package.json 及原始文件。主题定义与迁移数据保存在同一个 BambooIME 数据根。", 9f, false, P.Muted, 24, 22, 580);
+            AddWrap(note, "预装 wanxiang-base 来自万象拼音官方 v18.4.2 基础版（经 CNB 下载）；来源与许可见方案目录中的 bamboo-package.json 及原始文件。主题定义与迁移数据保存在同一个 BambooIME 数据根。", 9f, false, P.Muted, 24, 22, 580);
+        }
+
+        private void BuildUpdateCard()
+        {
+            string bundled = Path.Combine(DataStore.InstallDir, "seed", "profiles", WanxiangCatalog.BaseId);
+            WanxiangUpdateInfo info = WanxiangUpdates.Check(_info.Id, _info.DirectoryPath, bundled);
+            if (info == null) return;
+
+            CardPanel card = NewCard(174);
+            AddLabel(card, "方案包更新", 9.5f, false, P.Muted, 24, 16);
+            string name = info.IsPro ? "万象 Pro" : "万象基础版";
+            AddLabel(card, "发现新版本 " + name + " v" + info.AvailableVersion + "（当前 v" + info.InstalledVersion + "）", 12f, true, P.Text, 24, 38);
+            if (info.IsPro)
+                AddWrap(card, "更新会重新下载 Pro 辅助码包，并优先带入上次保存的选择。写入前会停止竹韵服务、完整备份并校验方案，保留用户词库与自定义配置。", 9f, false, P.Muted, 24, 70, 600);
+            else
+                AddWrap(card, "更新为安装包内置的新版基础方案。更新前会停止竹韵服务、完整备份并校验当前方案；保留 custom、用户词库与个人设置，不改动原版 Rime。", 9f, false, P.Muted, 24, 70, 600);
+            Button action = new AccentButton(P, info.IsPro ? "去更新" : "备份并更新");
+            AddButton(card, action, 24, 118, 160);
+            _updateStatus = AddWrap(card, "", 8.5f, false, P.Muted, 198, 128, 430);
+            action.Click += delegate
+            {
+                if (info.IsPro)
+                {
+                    Form.WanxiangProUpdateRequested = true;
+                    Form.Navigate(2);
+                    return;
+                }
+                string confirm = "将把 wanxiang-base 从 v" + info.InstalledVersion + " 更新到 v" + info.AvailableVersion + "。\r\n\r\n" +
+                    "更新前会停止竹韵 WeaselServer 与 BambooVoice，等待它们退出后完整备份当前方案并逐一校验；随后替换内置方案文件并重新部署。\r\n\r\n" +
+                    "custom、用户词库与个人设置会保留；原版 Rime 服务不会改动。更新期间输入法会短暂不可用。\r\n\r\n是否继续？";
+                if (MessageBox.Show(Form, confirm, "更新万象基础版", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                WanxiangBaseOutcome outcome = null;
+                WanxiangBaseUpdateFlow flow = new WanxiangBaseUpdateFlow();
+                flow.Status = delegate(string text)
+                {
+                    if (_updateStatus != null && !_updateStatus.IsDisposed) _updateStatus.Text = text;
+                    Application.DoEvents();
+                };
+                RunBusy(Form, delegate { outcome = flow.Update(bundled); });
+                if (outcome != null && outcome.Ok)
+                {
+                    Form.ShowInfo("万象基础版已更新", "已更新到 v" + info.AvailableVersion + " 并完成重新部署。\r\n\r\n更新前的完整备份：" + outcome.BackupDir);
+                    Form.RequestReload();
+                    return;
+                }
+                string message = outcome == null ? "未知错误" : (string.IsNullOrEmpty(outcome.Stage) ? "" : "阶段：" + outcome.Stage + "\r\n") + outcome.Error;
+                if (outcome != null && outcome.Restored) message += "\r\n\r\n已自动恢复更新前的方案包。";
+                if (outcome != null && !string.IsNullOrEmpty(outcome.BackupDir)) message += "\r\n\r\n更新前备份：" + outcome.BackupDir;
+                Form.ShowError("更新万象基础版未完成", message);
+                Form.RequestReload();
+            };
         }
 
         private void BuildTuningCard(string schemaId)

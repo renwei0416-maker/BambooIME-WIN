@@ -1658,24 +1658,6 @@ namespace BambooIME
                 manifest.UpdatedAt = SchemeStore.UtcNow();
                 if (!SchemeStore.WriteManifest(dir, manifest)) summary.AppendLine("注意：同步清单写入失败，检查更新与增量更新可能不可用。");
 
-                if (!File.Exists(Path.Combine(dir, "default.yaml")))
-                {
-                    List<string> ids = new List<string>();
-                    foreach (string sid in src.SchemaList)
-                        if (File.Exists(Path.Combine(dir, sid + ".schema.yaml")) && !ids.Contains(sid)) ids.Add(sid);
-                    if (ids.Count == 0)
-                        foreach (SchemaOption option in YamlStore.ListSchemas(dir)) if (!ids.Contains(option.Id)) ids.Add(option.Id);
-                    if (ids.Count > 0)
-                    {
-                        try
-                        {
-                            File.WriteAllText(Path.Combine(dir, "default.yaml"), SchemeRepair.BuildDefaultYaml(ids), new UTF8Encoding(false));
-                            summary.AppendLine("已按方案目录生成 default.yaml（" + ids.Count + " 个方案）。");
-                        }
-                        catch (Exception ex) { summary.AppendLine("生成 default.yaml 失败：" + ex.Message); }
-                    }
-                }
-
                 if (result.Written.Count > 0 || result.Deleted.Count > 0)
                 {
                     HashSet<string> written = new HashSet<string>(result.Written, StringComparer.Ordinal);

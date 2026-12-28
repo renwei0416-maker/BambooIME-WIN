@@ -24,6 +24,16 @@ enum BambooNotice : unsigned {
   kNoticeAiLostFocus = 16,
   // n16j：服务端注入线程读剪贴板超时（别的程序一直占着剪贴板）。
   kNoticeAiClipboardBusy = 17,
+  // n38 外语学习快捷开关 / 退出码。
+  kNoticeGlossaryOn = 18,
+  kNoticeGlossaryOff = 19,
+  kNoticeGlossarySaveFailed = 20,
+  kNoticeAllModesOff = 21,
+  // n39 文曲星快捷开关。
+  kNoticeWenquxingOn = 22,
+  kNoticeWenquxingOff = 23,
+  kNoticeWenquxingSaveFailed = 24,
+  kNoticeAllModesOffWenquxing = 25,
 };
 
 // BambooAiPoll 的返回码（WEASEL_IPC_BAMBOO_AI_POLL 的 DWORD 应答）。
@@ -67,6 +77,22 @@ inline const wchar_t* NoticeText(unsigned id) {
       return L"窗口已切换，AI 回复未输入";
     case kNoticeAiClipboardBusy:
       return L"剪贴板被其他程序占用，读取超时";
+    case kNoticeGlossaryOn:
+      return L"外语学习已开启（wy;）";
+    case kNoticeGlossaryOff:
+      return L"外语学习已关闭";
+    case kNoticeGlossarySaveFailed:
+      return L"外语学习设置保存失败";
+    case kNoticeAllModesOff:
+      return L"已退出 AI 模式与外语学习";
+    case kNoticeWenquxingOn:
+      return L"文曲星已开启（mj;）";
+    case kNoticeWenquxingOff:
+      return L"文曲星已关闭";
+    case kNoticeWenquxingSaveFailed:
+      return L"文曲星设置保存失败";
+    case kNoticeAllModesOffWenquxing:
+      return L"已退出 AI 模式、外语学习与文曲星";
     default:
       return nullptr;
   }

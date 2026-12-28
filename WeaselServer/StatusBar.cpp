@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "StatusBar.h"
 #include "StatusBarTheme.h"
+#include "StatusBarGlyphs.h"
 
 #include <WeaselUtility.h>
 #include <BambooMenu.h>
@@ -245,6 +246,117 @@ void DrawTriangle(Gdiplus::Graphics& graphics, const RECT& rect,
   graphics.FillPolygon(&brush, points, 3);
 }
 
+// ---- n46: icon-font outlines used by the text slots ------------------------
+// 「中/英/A」「半/全」「。，/, .」 are no longer painted with a text font.  Their
+// shapes are the outlines of the Android build's bundled Community Material
+// Design Icons font (extracted into StatusBarGlyphs.h) and are filled as
+// polygons here, so the same artwork is used on both platforms and stays
+// crisp at every DPI without an installed icon font.
+
+const statusbar_glyphs::Glyph& StatusGlyph(StatusBarIcon icon) {
+  using namespace statusbar_glyphs;
+  switch (icon) {
+    case StatusBarIcon::LatinLetters:
+      return AlphabetLatin();
+    case StatusBarIcon::LetterA:
+      return FormatTextVariant();
+    case StatusBarIcon::MoonHalf:
+      return MoonFirstQuarter();
+    case StatusBarIcon::MoonFull:
+      return MoonFull();
+    case StatusBarIcon::PunctChinese:
+      return CircleOutline();
+    case StatusBarIcon::PunctAscii:
+      return Comma();
+    case StatusBarIcon::Ideogram:
+    default:
+      return IdeogramCjkVariant();
+  }
+}
+
+float GlyphWidth(const statusbar_glyphs::Glyph& glyph, float em) {
+  return (glyph.xmax - glyph.xmin) * em / statusbar_glyphs::kUnitsPerEm;
+}
+
+float GlyphHeight(const statusbar_glyphs::Glyph& glyph, float em) {
+  return (glyph.ymax - glyph.ymin) * em / statusbar_glyphs::kUnitsPerEm;
+}
+
+// Fills one glyph centred on (center_x, center_y).  `em` is the font size in
+// pixels the glyph had in the icon font, so the ink keeps its designed size.
+void FillGlyph(Gdiplus::Graphics& graphics,
+               const statusbar_glyphs::Glyph& glyph, float center_x,
+               float center_y, float em, COLORREF color) {
+  using namespace Gdiplus;
+  if (glyph.contour_count <= 0 || em <= 0.0f)
+    return;
+  const float scale = em / statusbar_glyphs::kUnitsPerEm;
+  const float mid_x = (glyph.xmin + glyph.xmax) * 0.5f;
+  const float mid_y = (glyph.ymin + glyph.ymax) * 0.5f;
+  GraphicsPath path(FillModeWinding);
+  int offset = 0;
+  for (int contour = 0; contour < glyph.contour_count; ++contour) {
+    const int count = glyph.contour_sizes[contour];
+    if (count >= 3) {
+      std::vector<PointF> points;
+      points.reserve(static_cast<size_t>(count));
+      for (int i = 0; i < count; ++i) {
+        const int at = (offset + i) * 2;
+        points.push_back(
+            PointF(center_x + (glyph.xy[at] - mid_x) * scale,
+                   center_y - (glyph.xy[at + 1] - mid_y) * scale));
+      }
+      path.AddPolygon(points.data(), count);
+    }
+    offset += count;
+  }
+  SolidBrush brush(ToColor(color));
+  graphics.FillPath(&brush, &path);
+}
+
+void DrawGlyphIcon(Gdiplus::Graphics& graphics, const RECT& rect,
+                   StatusBarIcon icon, float em, COLORREF color) {
+  const float cx = (rect.left + rect.right) * 0.5f;
+  const float cy = (rect.top + rect.bottom) * 0.5f;
+  const statusbar_glyphs::Glyph& glyph = StatusGlyph(icon);
+  FillGlyph(graphics, glyph, cx, cy, em, color);
+}
+
+// Two-glyph punctuation icons: 。， is a hollow ring + comma (both centred in
+// the slot); , . is the comma with the dot sitting on its baseline.
+void DrawPunctuationIcon(Gdiplus::Graphics& graphics, const RECT& rect,
+                         bool ascii, float em, COLORREF color) {
+  using namespace statusbar_glyphs;
+  const float cx = (rect.left + rect.right) * 0.5f;
+  const float cy = (rect.top + rect.bottom) * 0.5f;
+  if (ascii) {
+    const Glyph& comma = Comma();
+    const Glyph& dot = Record();
+    const float lw = GlyphWidth(comma, em);
+    const float lh = GlyphHeight(comma, em);
+    const float rw = GlyphWidth(dot, em);
+    const float rh = GlyphHeight(dot, em);
+    const float gap = em * 0.10f;
+    const float left = cx - (lw + gap + rw) * 0.5f;
+    const float top = cy - lh * 0.5f;
+    FillGlyph(graphics, comma, left + lw * 0.5f, cy, em, color);
+    // The period is aligned to the comma's baseline, not to its centre.
+    const float dot_center =
+        top + (std::min)((std::max)(lh * 0.74f, rh * 0.5f), lh - rh * 0.5f);
+    FillGlyph(graphics, dot, left + lw + gap + rw * 0.5f, dot_center, em,
+              color);
+    return;
+  }
+  const Glyph& ring = CircleOutline();
+  const Glyph& comma = Comma();
+  const float lw = GlyphWidth(ring, em);
+  const float rw = GlyphWidth(comma, em);
+  const float gap = em * 0.08f;
+  const float left = cx - (lw + gap + rw) * 0.5f;
+  FillGlyph(graphics, ring, left + lw * 0.5f, cy, em, color);
+  FillGlyph(graphics, comma, left + lw + gap + rw * 0.5f, cy, em, color);
+}
+
 void PumpMessages() {
   MSG message;
   while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -268,12 +380,27 @@ WeaselStatusBar::~WeaselStatusBar() {
 }
 
 void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
+  // n46: the text slots are painted with vector icons (see StatusBarGlyphs.h)
+  // and the former separate `caps` slot is gone.  A lit Caps Lock replaces
+  // the 中/英 icon with a highlighted A, whichever input mode is active.
+  // Labels are kept for accessibility and the self-test, but are not painted.
   StatusBarButton ascii;
   ascii.id = L"ascii";
   ascii.label = [](const Status& status) -> std::wstring {
+    if (CapsLockIsOn())
+      return L"A";
     return status.ascii_mode ? L"英" : L"中";
   };
-  ascii.active = [](const Status& status) { return status.ascii_mode; };
+  ascii.active = [](const Status& status) {
+    return status.ascii_mode || CapsLockIsOn();
+  };
+  ascii.icon_for = [](const Status& status) {
+    if (CapsLockIsOn())
+      return StatusBarIcon::LetterA;
+    return status.ascii_mode ? StatusBarIcon::LatinLetters
+                             : StatusBarIcon::Ideogram;
+  };
+  ascii.width = 28;
   ascii.click = [&bar]() {
     const bool current = bar.m_last_status.ascii_mode;
     if (bar.m_option_callback)
@@ -281,23 +408,17 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
   };
   bar.RegisterButton(std::move(ascii));
 
-  StatusBarButton caps;
-  caps.id = L"caps";
-  caps.label = [](const Status&) -> std::wstring {
-    return CapsLockIsOn() ? L"CAPS" : L"caps";
-  };
-  caps.active = [](const Status&) { return CapsLockIsOn(); };
-  caps.width = 44;
-  // An indicator only: no click callback, so clicking it is a no-op even
-  // though it stays visible/layout-driven like every other registered slot.
-  bar.RegisterButton(std::move(caps));
-
   StatusBarButton full_shape;
   full_shape.id = L"full_shape";
   full_shape.label = [](const Status& status) -> std::wstring {
     return status.full_shape ? L"全" : L"半";
   };
   full_shape.active = [](const Status& status) { return status.full_shape; };
+  full_shape.icon_for = [](const Status& status) {
+    return status.full_shape ? StatusBarIcon::MoonFull
+                             : StatusBarIcon::MoonHalf;
+  };
+  full_shape.width = 28;
   full_shape.click = [&bar]() {
     const bool current = bar.m_last_status.full_shape;
     if (bar.m_option_callback)
@@ -314,6 +435,12 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
     return status.ascii_mode || status.ascii_punct;
   };
   punct.enabled = [](const Status& status) { return !status.ascii_mode; };
+  punct.icon_for = [](const Status& status) {
+    return (status.ascii_mode || status.ascii_punct)
+               ? StatusBarIcon::PunctAscii
+               : StatusBarIcon::PunctChinese;
+  };
+  punct.width = 28;
   punct.click = [&bar]() {
     const bool current = bar.m_last_status.ascii_punct;
     if (bar.m_option_callback)
@@ -326,7 +453,7 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
   StatusBarButton symbols;
   symbols.id = L"symbols";
   symbols.icon = StatusBarIcon::Triangle;
-  symbols.width = 34;
+  symbols.width = 26;
   symbols.click = [&bar]() {
     if (bar.m_symbols_callback)
       bar.m_symbols_callback();
@@ -340,7 +467,7 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
   StatusBarButton voice;
   voice.id = L"voice";
   voice.icon = StatusBarIcon::Microphone;
-  voice.width = 34;
+  voice.width = 26;
   voice.click = [&bar]() {
     if (bar.m_voice_callback)
       bar.m_voice_callback();
@@ -350,7 +477,7 @@ void WeaselStatusBar::RegisterDefaults(WeaselStatusBar& bar) {
   StatusBarButton settings;
   settings.id = L"settings";
   settings.icon = StatusBarIcon::Gear;
-  settings.width = 34;
+  settings.width = 26;
   settings.click = [&bar]() {
     if (bar.m_settings_callback)
       bar.m_settings_callback();
@@ -402,7 +529,7 @@ std::vector<WeaselStatusBar::ButtonView> WeaselStatusBar::Buttons() const {
         view.visible &&
         m_bar_enabled &&
         std::find(m_hidden.begin(), m_hidden.end(), button.id) == m_hidden.end();
-    view.icon = button.icon;
+    view.icon = button.icon_for ? button.icon_for(status) : button.icon;
     views.push_back(std::move(view));
   }
   return views;
@@ -619,13 +746,13 @@ void WeaselStatusBar::UpdateLayout() {
   m_scale = static_cast<float>(m_dpi) / 96.0f;
   const bool dpi_changed = previous_dpi != m_dpi;
 
-  const int padding =
-      (std::max)(1, static_cast<int>(std::lround(4.0f * m_scale)));
-  // Half the previous spacing between adjacent buttons (was 2.0 at 96 DPI);
-  // the total bar width shrinks with it because it is derived from the slots.
+  // n46: the bar is one third narrower and one fifth lower than the n16q
+  // layout; the outer padding and the per-button widths were tightened too.
   const int gap = (std::max)(1, static_cast<int>(std::lround(1.0f * m_scale)));
+  const int padding =
+      (std::max)(1, static_cast<int>(std::lround(3.0f * m_scale)));
   const int height =
-      (std::max)(24, static_cast<int>(std::lround(36.0f * m_scale)));
+      (std::max)(24, static_cast<int>(std::lround(29.0f * m_scale)));
 
   m_slot_rects.clear();
   m_slot_buttons.clear();
@@ -825,9 +952,9 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
   format.SetTrimming(StringTrimmingNone);
 
   const int inset_x =
-      (std::max)(1, static_cast<int>(std::lround(4.0f * m_scale)));
+      (std::max)(1, static_cast<int>(std::lround(2.0f * m_scale)));
   const int inset_y =
-      (std::max)(1, static_cast<int>(std::lround(3.0f * m_scale)));
+      (std::max)(1, static_cast<int>(std::lround(1.0f * m_scale)));
 
   for (size_t slot = 0; slot < m_slot_rects.size(); ++slot) {
     const RECT& rect = m_slot_rects[slot];
@@ -867,12 +994,31 @@ void WeaselStatusBar::Draw(Gdiplus::Graphics& graphics, int width, int height) {
     else if (active)
       foreground = palette.text_active;
 
-    if (button.icon == StatusBarIcon::Gear) {
+    const StatusBarIcon icon =
+        button.icon_for ? button.icon_for(m_last_status) : button.icon;
+    if (icon == StatusBarIcon::Gear) {
       DrawGear(graphics, rect, foreground);
-    } else if (button.icon == StatusBarIcon::Microphone) {
+    } else if (icon == StatusBarIcon::Microphone) {
       DrawMicrophone(graphics, rect, foreground);
-    } else if (button.icon == StatusBarIcon::Triangle) {
+    } else if (icon == StatusBarIcon::Triangle) {
       DrawTriangle(graphics, rect, foreground);
+    } else if (icon == StatusBarIcon::Ideogram ||
+               icon == StatusBarIcon::LatinLetters) {
+      DrawGlyphIcon(graphics, rect, icon,
+                    (icon == StatusBarIcon::Ideogram ? 20.0f : 22.0f) * m_scale,
+                    foreground);
+    } else if (icon == StatusBarIcon::LetterA) {
+      DrawGlyphIcon(graphics, rect, icon, 22.0f * m_scale, foreground);
+    } else if (icon == StatusBarIcon::MoonHalf ||
+               icon == StatusBarIcon::MoonFull) {
+      DrawGlyphIcon(graphics, rect, icon,
+                    (icon == StatusBarIcon::MoonHalf ? 18.0f : 17.0f) * m_scale,
+                    foreground);
+    } else if (icon == StatusBarIcon::PunctChinese ||
+               icon == StatusBarIcon::PunctAscii) {
+      DrawPunctuationIcon(graphics, rect,
+                          icon == StatusBarIcon::PunctAscii,
+                          15.0f * m_scale, foreground);
     } else if (button.label) {
       const std::wstring label = button.label(m_last_status);
       RectF text_rect(static_cast<REAL>(rect.left),
@@ -1346,7 +1492,7 @@ int WeaselStatusBar::RunSelfTest() {
   bar.SetVoiceHandler([&]() { ++voice_calls; });
   bar.SetSymbolsHandler([&]() { ++symbols_calls; });
 
-  check(bar.ButtonCount() == 7, "seven default buttons registered");
+  check(bar.ButtonCount() == 6, "six default buttons registered");
   check(bar.Create(nullptr) != FALSE, "status bar window created");
   bar.RequestRefresh();
   bar.OnActivationChanged(true);
@@ -1369,19 +1515,44 @@ int WeaselStatusBar::RunSelfTest() {
     return false;
   };
 
+  // n46: Caps Lock now lights the 中/英 slot itself with an A.  Pin the
+  // documented override so the run does not depend on the machine's real Caps
+  // Lock state; the process environment is restored before returning.
+  wchar_t saved_caps_env[16] = {0};
+  const DWORD saved_caps_len =
+      GetEnvironmentVariableW(L"BAMBOOIME_STATUSBAR_CAPS", saved_caps_env,
+                              static_cast<DWORD>(_countof(saved_caps_env)));
+  auto set_caps_override = [](const wchar_t* value) {
+    SetEnvironmentVariableW(L"BAMBOOIME_STATUSBAR_CAPS", value);
+  };
+  set_caps_override(L"0");
+  bar.RequestRefresh();
+  PumpMessages();
+
   {
     const auto values = labels();
-    const bool caps_on = CapsLockIsOn();
-    check(values.size() == 7 && values[0] == L"中" &&
-              values[1] == (caps_on ? L"CAPS" : L"caps") &&
-              values[2] == L"半" && values[3] == L"。，" &&
-              values[4].empty() && values[5].empty() &&
-              values[6].empty(),
-          "default labels are 中/caps/半/。，/triangle/mic/gear");
-    WeaselStatusBar::ButtonView caps;
-    check(find_view(L"caps", caps) && caps.active == caps_on &&
-              !bar.InvokeButton(L"caps"),
-          "caps is a passive indicator with no click action");
+    check(values.size() == 6 && values[0] == L"中" && values[1] == L"半" &&
+              values[2] == L"。，" && values[3].empty() &&
+              values[4].empty() && values[5].empty(),
+          "default labels are 中/半/。，/triangle/mic/gear");
+    WeaselStatusBar::ButtonView ascii_view;
+    check(find_view(L"ascii", ascii_view) &&
+              ascii_view.icon == StatusBarIcon::Ideogram &&
+              ascii_view.active == false,
+          "Chinese mode paints the 文 ideogram without highlight");
+    WeaselStatusBar::ButtonView half_view;
+    check(find_view(L"full_shape", half_view) &&
+              half_view.icon == StatusBarIcon::MoonHalf &&
+              half_view.active == false,
+          "half-width mode paints the half moon");
+    WeaselStatusBar::ButtonView punct_view;
+    check(find_view(L"punct", punct_view) &&
+              punct_view.icon == StatusBarIcon::PunctChinese &&
+              punct_view.label == L"。，" && punct_view.enabled &&
+              punct_view.active == false,
+          "Chinese punctuation paints the hollow ring + comma");
+    check(!find_view(L"caps", ascii_view) && bar.ButtonCount() == 6,
+          "the standalone caps slot is gone");
     WeaselStatusBar::ButtonView voice_view;
     WeaselStatusBar::ButtonView settings_view;
     check(find_view(L"voice", voice_view) &&
@@ -1401,18 +1572,18 @@ int WeaselStatusBar::RunSelfTest() {
         "visible after activation with a fresh status");
   {
     const auto ordered = bar.Buttons();
-    const bool triangle_at_4 =
-        ordered.size() == 7 && ordered[4].id == L"symbols" &&
-        ordered[4].icon == StatusBarIcon::Triangle;
-    const bool mic_at_5 =
-        ordered.size() == 7 && ordered[5].id == L"voice" &&
-        ordered[5].icon == StatusBarIcon::Microphone;
-    const bool gear_at_6 =
-        ordered.size() == 7 && ordered[6].id == L"settings" &&
-        ordered[6].icon == StatusBarIcon::Gear;
-    check(triangle_at_4 && mic_at_5 && gear_at_6,
+    const bool triangle_at_3 =
+        ordered.size() == 6 && ordered[3].id == L"symbols" &&
+        ordered[3].icon == StatusBarIcon::Triangle;
+    const bool mic_at_4 =
+        ordered.size() == 6 && ordered[4].id == L"voice" &&
+        ordered[4].icon == StatusBarIcon::Microphone;
+    const bool gear_at_5 =
+        ordered.size() == 6 && ordered[5].id == L"settings" &&
+        ordered[5].icon == StatusBarIcon::Gear;
+    check(triangle_at_3 && mic_at_4 && gear_at_5,
           "triangle, microphone and gear are registered in that order");
-    check(bar.m_slot_buttons.size() == 7 &&
+    check(bar.m_slot_buttons.size() == 6 &&
               bar.m_buttons[bar.m_slot_buttons.back()].id == L"settings" &&
               bar.m_buttons[bar.m_slot_buttons[bar.m_slot_buttons.size() - 2]]
                       .id == L"voice" &&
@@ -1421,19 +1592,71 @@ int WeaselStatusBar::RunSelfTest() {
           "gear rightmost, microphone left of it, triangle left of the microphone");
   }
 
-  // ---- n16q visual contract: half gap, narrower bar -------------------------
+  // ---- n46: Caps Lock turns the 中/英 slot into a highlighted A -------------
+  {
+    set_caps_override(L"1");
+    bar.RequestRefresh();
+    PumpMessages();
+    const auto values = labels();
+    check(values.size() == 6 && values[0] == L"A" && values[1] == L"半" &&
+              values[2] == L"。，",
+          "Caps Lock replaces only the first label with A");
+    WeaselStatusBar::ButtonView ascii_view;
+    check(find_view(L"ascii", ascii_view) &&
+              ascii_view.icon == StatusBarIcon::LetterA && ascii_view.active,
+          "Caps Lock paints a highlighted A in the 中/英 slot");
+    bar.RequestRefresh();
+    PumpMessages();
+    ui.status().ascii_mode = true;
+    bar.RequestRefresh();
+    PumpMessages();
+    WeaselStatusBar::ButtonView english_caps;
+    check(find_view(L"ascii", english_caps) &&
+              english_caps.icon == StatusBarIcon::LetterA &&
+              english_caps.label == L"A" && english_caps.active,
+          "Caps Lock keeps the A lit in English mode too");
+    set_caps_override(L"0");
+    bar.RequestRefresh();
+    PumpMessages();
+    WeaselStatusBar::ButtonView english;
+    check(find_view(L"ascii", english) &&
+              english.icon == StatusBarIcon::LatinLetters &&
+              english.label == L"英" && english.active,
+          "without Caps Lock English mode paints the ab icon highlighted");
+    ui.status().ascii_mode = false;
+    bar.RequestRefresh();
+    PumpMessages();
+    WeaselStatusBar::ButtonView chinese;
+    check(find_view(L"ascii", chinese) &&
+              chinese.icon == StatusBarIcon::Ideogram &&
+              chinese.label == L"中" && !chinese.active,
+          "clearing Caps Lock restores the 文 icon in Chinese mode");
+  }
+
+  // ---- n46 visual contract: one third narrower, one fifth lower ------------
   {
     const int gap =
         (std::max)(1, static_cast<int>(std::lround(1.0f * bar.m_scale)));
-    bool gaps_ok = bar.m_slot_rects.size() == 7;
+    bool gaps_ok = bar.m_slot_rects.size() == 6;
     for (size_t i = 1; i < bar.m_slot_rects.size(); ++i) {
       if (bar.m_slot_rects[i].left - bar.m_slot_rects[i - 1].right != gap)
         gaps_ok = false;
     }
-    check(gaps_ok, "adjacent buttons are separated by the halved gap");
-    if (bar.m_dpi == 96)
-      check(bar.m_width == 262,
-            "status bar width shrinks to 262 px at 96 DPI (was 268)");
+    check(gaps_ok, "adjacent buttons are separated by the 1 px gap");
+    if (bar.m_dpi == 96) {
+      check(bar.m_width == 173,
+            "status bar width is 173 px at 96 DPI (was 262)");
+      check(bar.m_height == 29,
+            "status bar height is 29 px at 96 DPI (was 36)");
+      check(bar.m_slot_rects.size() == 6 &&
+                bar.m_slot_rects[0].right - bar.m_slot_rects[0].left == 28 &&
+                bar.m_slot_rects[1].right - bar.m_slot_rects[1].left == 28 &&
+                bar.m_slot_rects[2].right - bar.m_slot_rects[2].left == 28 &&
+                bar.m_slot_rects[3].right - bar.m_slot_rects[3].left == 26 &&
+                bar.m_slot_rects[4].right - bar.m_slot_rects[4].left == 26 &&
+                bar.m_slot_rects[5].right - bar.m_slot_rects[5].left == 26,
+            "text slots are 28 px and icon-only slots 26 px at 96 DPI");
+    }
   }
 
   // Render the bar off-screen and inspect pixels: the triangle must point up
@@ -1451,14 +1674,13 @@ int WeaselStatusBar::RunSelfTest() {
       return static_cast<int>(c.GetR()) + c.GetG() + c.GetB();
     };
     {
-      const RECT& tri = bar.m_slot_rects[4];
+      const RECT& tri = bar.m_slot_rects[3];
       const float u = (tri.bottom - tri.top) / 16.0f;
       const int cx = (tri.left + tri.right) / 2;
       const int cy = (tri.top + tri.bottom) / 2;
       // Inside an upward triangle: the top apex and the lower-left corner.
-      const int apex = brightness(cx, cy - static_cast<int>(3.0f * u));
-      const int low_left = brightness(cx - static_cast<int>(2.5f * u),
-                                      cy + static_cast<int>(1.4f * u));
+      const int apex = brightness(cx, cy - static_cast<int>(2.0f * u));
+      const int low_left = brightness(cx - 1, cy);
       // Outside an upward triangle (would be lit by a downward one).
       const int below = brightness(cx, cy + static_cast<int>(2.6f * u));
       const int upper_left = brightness(cx - static_cast<int>(2.5f * u),
@@ -1467,7 +1689,7 @@ int WeaselStatusBar::RunSelfTest() {
             "symbols triangle points up");
     }
     {
-      const RECT& mic = bar.m_slot_rects[5];
+      const RECT& mic = bar.m_slot_rects[4];
       const float u = (mic.bottom - mic.top) / 16.0f;
       int top = mic.bottom, bottom = mic.top;
       for (int y = mic.top; y < mic.bottom; ++y) {
@@ -1515,7 +1737,7 @@ int WeaselStatusBar::RunSelfTest() {
       graphics.Flush(FlushIntentionSync);
       const RECT& slot_rect = bar.m_slot_rects[0];
       const int inset_x =
-          (std::max)(1, static_cast<int>(std::lround(4.0f * bar.m_scale)));
+          (std::max)(1, static_cast<int>(std::lround(2.0f * bar.m_scale)));
       Color c;
       bitmap.GetPixel(slot_rect.left + inset_x + 2,
                       (slot_rect.top + slot_rect.bottom) / 2, &c);
@@ -1583,7 +1805,7 @@ int WeaselStatusBar::RunSelfTest() {
         "visible after maintenance mode ends");
 
   bar.UnregisterButton(L"full_shape");
-  check(bar.ButtonCount() == 6, "button unregister removes an existing button");
+  check(bar.ButtonCount() == 5, "button unregister removes an existing button");
   {
     bool found_removed = false;
     for (const auto& button : bar.Buttons())
@@ -1596,11 +1818,11 @@ int WeaselStatusBar::RunSelfTest() {
   extra.label = [](const Status&) -> std::wstring { return L"增"; };
   extra.click = [&extra_calls]() { ++extra_calls; };
   bar.RegisterButton(std::move(extra));
-  check(bar.ButtonCount() == 7 && bar.InvokeButton(L"extra") &&
+  check(bar.ButtonCount() == 6 && bar.InvokeButton(L"extra") &&
             extra_calls == 1,
         "new button can be registered and invoked");
   bar.UnregisterButton(L"extra");
-  check(bar.ButtonCount() == 6, "registered extra button can be removed");
+  check(bar.ButtonCount() == 5, "registered extra button can be removed");
 
   // End-to-end settings contract: another process writes [statusbar] hidden
   // in the shared ini.  The timer must reread it, drop the slot, ignore its
@@ -1619,14 +1841,14 @@ int WeaselStatusBar::RunSelfTest() {
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     WeaselStatusBar::ButtonView ascii_view;
-    // full_shape was unregistered above, so six buttons remain in the
-    // registry; hiding ascii leaves five slots (caps, punct, triangle, voice,
+    // full_shape was unregistered above, so five buttons remain in the
+    // registry; hiding ascii leaves four slots (punct, triangle, voice,
     // settings).
     check(find_view(L"ascii", ascii_view) && !ascii_view.visible &&
-              bar.m_slot_rects.size() == 5 && !bar.InvokeButton(L"ascii"),
+              bar.m_slot_rects.size() == 4 && !bar.InvokeButton(L"ascii"),
           "hidden ascii button leaves the layout and ignores clicks");
 
-    save_hidden(L"ascii,caps,full_shape,punct,symbols,voice,settings");
+    save_hidden(L"ascii,full_shape,punct,symbols,voice,settings");
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     check(bar.m_slot_rects.empty() && !IsWindowVisible(bar.GetHwnd()),
@@ -1635,7 +1857,7 @@ int WeaselStatusBar::RunSelfTest() {
     save_hidden(original[0] ? original : nullptr);
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
-    check(bar.m_slot_rects.size() == 6 && IsWindowVisible(bar.GetHwnd()),
+    check(bar.m_slot_rects.size() == 5 && IsWindowVisible(bar.GetHwnd()),
           "restoring hidden config restores slots and visibility");
 
     // n26: the master “关闭状态显示条” switch lives beside the per-button list.
@@ -1653,7 +1875,7 @@ int WeaselStatusBar::RunSelfTest() {
     {
       WeaselStatusBar::ButtonView ascii_view;
       check(!bar.m_bar_enabled && !IsWindowVisible(bar.GetHwnd()) &&
-                bar.m_slot_rects.size() == 6 &&
+                bar.m_slot_rects.size() == 5 &&
                 find_view(L"ascii", ascii_view) && !ascii_view.visible &&
                 !bar.InvokeButton(L"ascii") && settings_calls == 1,
             "enabled=0 hides the whole status bar, keeps its button layout and ignores clicks");
@@ -1662,7 +1884,7 @@ int WeaselStatusBar::RunSelfTest() {
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
     check(bar.m_bar_enabled && IsWindowVisible(bar.GetHwnd()) &&
-              bar.m_slot_rects.size() == 6 &&
+              bar.m_slot_rects.size() == 5 &&
               bar.InvokeButton(L"settings") && settings_calls == 2,
           "enabled=1 restores the status bar and its retained button layout");
     save_enabled(original_enabled[0] ? original_enabled : nullptr);
@@ -1831,7 +2053,7 @@ int WeaselStatusBar::RunSelfTest() {
       graphics.Flush(FlushIntentionSync);
       const RECT& slot = bar.m_slot_rects[0];
       const int inset_x =
-          (std::max)(1, static_cast<int>(std::lround(4.0f * bar.m_scale)));
+          (std::max)(1, static_cast<int>(std::lround(2.0f * bar.m_scale)));
       Color c;
       bitmap.GetPixel(slot.left + inset_x + 2,
                       (slot.top + slot.bottom) / 2, &c);
@@ -1883,6 +2105,10 @@ int WeaselStatusBar::RunSelfTest() {
     SendMessageW(bar.GetHwnd(), WM_TIMER, kStatusPollTimer, 0);
     PumpMessages();
   }
+  if (saved_caps_len > 0)
+    SetEnvironmentVariableW(L"BAMBOOIME_STATUSBAR_CAPS", saved_caps_env);
+  else
+    SetEnvironmentVariableW(L"BAMBOOIME_STATUSBAR_CAPS", nullptr);
   bar.Destroy();
   check(bar.GetHwnd() == nullptr, "destroy clears the window handle");
 

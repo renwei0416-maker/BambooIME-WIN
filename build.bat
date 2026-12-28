@@ -434,6 +434,11 @@ rem to the binaries so the output directory is directly runnable.
   if errorlevel 1 exit /b 1
   xcopy /Y /Q bamboo\themes\*.yaml output\seed\themes\ >nul
   if errorlevel 1 exit /b 1
+  rem 打字练习码表（与 Android 版同源，只读，随安装包安装到程序目录，不写入用户数据根）。
+  if exist output\bamboo\practice rmdir /S /Q output\bamboo\practice
+  if exist output\bamboo\practice exit /b 1
+  xcopy /E /I /Y /Q bamboo\practice output\bamboo\practice >nul
+  if errorlevel 1 exit /b 1
   exit /b 0
 
 rem ---------------------------------------------------------------------------

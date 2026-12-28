@@ -3,11 +3,22 @@
 #include "HorizontalLayout.h"
 #include "VHorizontalLayout.h"
 #include "VerticalLayout.h"
+#include <BambooDiag.h>
+#include <algorithm>
+#include <cmath>
+#include <cwctype>
 #include <filesystem>
 #include <memory>
 #include <resource.h>
 #include <windowsx.h>
 #include <wrl/client.h>
+
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 
 namespace fs = std::filesystem;
 
@@ -54,6 +65,32 @@ wstring FormatCandidateLabel(const wstring& label, const wchar_t* format) {
   swprintf_s<128>(buffer, format, label.c_str());
   return wstring(buffer);
 }
+
+uint32_t GlossaryBackgroundColor(const std::wstring& text) {
+  if (text.size() != 7 || text[0] != L'#')
+    return 0;
+  uint32_t value = 0;
+  for (size_t i = 1; i < text.size(); ++i) {
+    const wchar_t c = text[i];
+    value <<= 4;
+    if (c >= L'0' && c <= L'9')
+      value |= static_cast<uint32_t>(c - L'0');
+    else if (c >= L'a' && c <= L'f')
+      value |= static_cast<uint32_t>(c - L'a' + 10);
+    else if (c >= L'A' && c <= L'F')
+      value |= static_cast<uint32_t>(c - L'A' + 10);
+    else
+      return 0;
+  }
+  // 样式颜色按 0xAABBGGRR 存放（D2D::SetBrushColor 按此拆分 R/B），
+  // 而设置里填写的是 #RRGGBB，需要交换 R 与 B 通道。
+  return 0xff000000 | ((value & 0xff) << 16) | (value & 0xff00) |
+         ((value >> 16) & 0xff);
+}
+
+uint32_t GlossaryColorOr(uint32_t color, uint32_t fallback) {
+  return (color & 0xff000000) ? color : fallback;
+}
 }  // namespace
 
 void LoadIconIfNeed(wstring& oicofile,
@@ -85,6 +122,7 @@ WeaselPanel::WeaselPanel(UI& ui)
       m_in_server(ui.InServer()),
       m_style(ui.style()),
       m_uiCallback(ui.uiCallback()),
+      m_glossaryCallback(ui.glossaryCallback()),
       m_ostyle(ui.ostyle()),
       m_candidateCount(0),
       m_lastCandidateCount(0),
@@ -351,6 +389,8 @@ void WeaselPanel::Refresh() {
   }
   _CreateLayout();
   m_layout->DoLayout();
+  _PrepareGlossary();
+  _PrepareWenquxing();
   if (!_ResizeWindow())
     return;
   if (m_preview_mode) {
@@ -513,6 +553,12 @@ void WeaselPanel::DoPaint(std::vector<uint8_t>* capture,
     if (m_candidateCount) {
       _DrawCandidates();
     }
+    if (m_glossaryHasArea) {
+      _DrawGlossary();
+    }
+    if (m_wenquxingHasArea) {
+      _DrawWenquxing();
+    }
     if (m_layout->ShouldDisplayStatusIcon()) {
       ComPtr<ID2D1Bitmap1> pBitmap;
 #define LOADICON(x, icon, id) LoadIconIfNeed(m_##x, m_style.##x, icon, id)
@@ -607,6 +653,1408 @@ void WeaselPanel::DoPaint(std::vector<uint8_t>* capture,
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
   }
+}
+
+bool WeaselPanel::_GlossaryHitTest(CPoint pt,
+                                   std::wstring* commit,
+                                   int* toggleIndex) {
+  if (commit)
+    commit->clear();
+  if (toggleIndex)
+    *toggleIndex = -1;
+  if (!m_glossaryHasArea || !m_glossaryArea.PtInRect(pt))
+    return false;
+  for (const auto& hit : m_glossaryHits) {
+    if (!hit.rect.PtInRect(pt))
+      continue;
+    if (hit.toggle >= 0) {
+      if (toggleIndex)
+        *toggleIndex = hit.toggle;
+      return true;
+    }
+    if (commit)
+      *commit = hit.commit;
+    return true;
+  }
+  return false;
+}
+
+void WeaselPanel::_PrepareGlossary() {
+  m_glossaryDrawItems.clear();
+  m_glossaryHits.clear();
+  m_glossaryFormat.Reset();
+  m_glossaryHasArea = false;
+  m_glossaryMaxScroll = 0;
+  m_glossaryScrollStep = 0;
+  m_glossaryScrollbarTrack.SetRectEmpty();
+  m_glossaryScrollbarThumb.SetRectEmpty();
+  auto resetState = [this]() {
+    m_glossaryExpanded = -1;
+    m_glossaryScroll = 0;
+    m_glossaryMaxScroll = 0;
+    m_glossarySignature.clear();
+  };
+  if (!m_layout || !m_pD2D || !m_pD2D->m_pWriteFactory) {
+    resetState();
+    return;
+  }
+  m_glossaryConfig = m_extConfig.Get().glossary;
+  m_glossaryConfig.Sanitize();
+  if (!m_glossaryConfig.enabled || hide_candidates || m_candidateCount <= 0) {
+    resetState();
+    return;
+  }
+  // 竖排文字/全屏布局由各自排版器控制整窗几何；学习区只在普通候选窗启用。
+  if (m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT ||
+      m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN ||
+      IS_FULLSCREENLAYOUT(m_style)) {
+    resetState();
+    return;
+  }
+
+  std::vector<std::wstring> candidates;
+  candidates.reserve(static_cast<size_t>(m_candidateCount));
+  for (int i = 0; i < m_candidateCount &&
+                  i < static_cast<int>(m_ctx.cinfo.candies.size());
+       ++i)
+    candidates.push_back(m_ctx.cinfo.candies[static_cast<size_t>(i)].str);
+  auto rows = bamboo::BuildGlossaryRows(candidates, m_ctx.cinfo.highlighted,
+                                        m_glossaryConfig);
+  if (rows.empty()) {
+    resetState();
+    return;
+  }
+  m_glossaryFormat = m_pD2D->GetOrCreateTextFormat(
+      m_style.font_face, m_glossaryConfig.font_size,
+      DWRITE_WORD_WRAPPING_NO_WRAP);
+  if (!m_glossaryFormat) {
+    resetState();
+    return;
+  }
+
+  // 候选、高亮或配置变化后收起已展开项并回到顶部。
+  std::wstring signature;
+  signature.reserve(256);
+  signature += std::to_wstring(m_ctx.cinfo.highlighted);
+  for (const auto& c : candidates) {
+    signature += L'\x1f';
+    signature += c;
+  }
+  signature += L'\x1f';
+  signature += m_glossaryConfig.language;
+  auto addNumber = [&signature](int value) {
+    signature += L'|';
+    signature += std::to_wstring(value);
+  };
+  addNumber(m_glossaryConfig.display_mode);
+  addNumber(m_glossaryConfig.max_rows);
+  addNumber(m_glossaryConfig.scan_count);
+  addNumber(m_glossaryConfig.sense_count);
+  addNumber(m_glossaryConfig.max_chars);
+  addNumber(m_glossaryConfig.show_pos ? 1 : 0);
+  addNumber(m_glossaryConfig.show_style ? 1 : 0);
+  addNumber(m_glossaryConfig.show_domain ? 1 : 0);
+  addNumber(m_glossaryConfig.show_cl ? 1 : 0);
+  addNumber(m_glossaryConfig.font_size);
+  addNumber(m_glossaryConfig.min_width);
+  addNumber(m_glossaryConfig.max_width);
+  addNumber(m_glossaryConfig.continuous ? 1 : 0);
+  signature += L'|';
+  signature += m_glossaryConfig.background;
+  if (signature != m_glossarySignature) {
+    m_glossarySignature = signature;
+    m_glossaryExpanded = -1;
+    m_glossaryScroll = 0;
+  }
+  auto measure = [this](const std::wstring& text, float* width,
+                        float* height) -> bool {
+    *width = 0;
+    *height = 0;
+    if (text.empty() || !m_glossaryFormat || !m_pD2D ||
+        !m_pD2D->m_pWriteFactory)
+      return false;
+    ComPtr<IDWriteTextLayout> layout;
+    HRESULT hr = m_pD2D->m_pWriteFactory->CreateTextLayout(
+        text.c_str(), static_cast<UINT32>(text.size()),
+        m_glossaryFormat.Get(), 100000.0f, 1000.0f,
+        reinterpret_cast<IDWriteTextLayout**>(layout.GetAddressOf()));
+    if (FAILED(hr) || !layout)
+      return false;
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics)))
+      return false;
+    *width = metrics.widthIncludingTrailingWhitespace;
+    *height = metrics.height;
+    return true;
+  };
+
+  const int padx = std::max(8, DPI_SCALE(10));
+  const int pady = std::max(6, DPI_SCALE(8));
+  const int rowGap = std::max(4, DPI_SCALE(6));
+  const int lineGap = std::max(1, DPI_SCALE(2));
+  const int dividerHeight = std::max(1, DPI_SCALE(1));
+  const int scrollbarWidth = std::max(5, DPI_SCALE(6));
+  const int scrollbarGap = std::max(3, DPI_SCALE(4));
+  // 行尾三角按钮（n41）：尺寸随词条字号缩放并放大到约 1.1×字号宽、0.65×字号高，
+  // 固定占用行尾等宽的一列，所有行对齐；列宽与点击热区同步放宽。
+  const int glyphWidth = std::max(
+      DPI_SCALE(9),
+      static_cast<int>(std::lround(DPI_SCALE(m_glossaryConfig.font_size * 1.10f))));
+  const int glyphHeight = std::max(
+      DPI_SCALE(6),
+      static_cast<int>(std::lround(DPI_SCALE(m_glossaryConfig.font_size * 0.65f))));
+  const int toggleCellWidth =
+      std::max(glyphWidth + DPI_SCALE(18), DPI_SCALE(32));
+  const int toggleGap = std::max(4, DPI_SCALE(6));
+  const int toggleReserve = toggleCellWidth + toggleGap;
+  std::vector<float> prefixWidths;
+  std::vector<std::wstring> prefixes;
+  prefixWidths.reserve(rows.size());
+  prefixes.reserve(rows.size());
+  int lineHeight = 0;
+  for (const auto& row : rows) {
+    // 学习区行首不再显示 EN/JA 语言标签，直接以命中的候选词开头；
+    // 前置 3 个空格让词条起点离候选窗左边缘留出一点缩进。
+    std::wstring prefix = L"   " + row.candidate;
+    if (!row.spans.empty())
+      prefix += L" ";
+    float pw = 0, ph = 0;
+    measure(prefix, &pw, &ph);
+    lineHeight = std::max(lineHeight, static_cast<int>(std::ceil(ph)));
+    prefixes.push_back(std::move(prefix));
+    prefixWidths.push_back(pw);
+  }
+  if (lineHeight <= 0)
+    return;
+  // 折叠摘要显示未截断的全部义项（full_spans）。窗口自然宽度按它估算：
+  // 在 max_width 以内把每条词条尽量一行显示完整，超过上限才截断出三角按钮。
+  auto contentSpansOf = [](const bamboo::GlossaryRow& row)
+      -> const std::vector<bamboo::GlossarySpan>& {
+    return row.truncated && !row.full_spans.empty() ? row.full_spans
+                                                    : row.spans;
+  };
+  std::vector<int> contentWidths(rows.size(), 0);
+  int naturalWidth = 0;
+  for (size_t r = 0; r < rows.size(); ++r) {
+    int rowWidth = std::max(1, static_cast<int>(std::ceil(prefixWidths[r])));
+    for (const auto& span : contentSpansOf(rows[r])) {
+      float sw = 0, sh = 0;
+      measure(span.text, &sw, &sh);
+      lineHeight = std::max(lineHeight, static_cast<int>(std::ceil(sh)));
+      rowWidth += std::max(1, static_cast<int>(std::ceil(sw)));
+    }
+    contentWidths[r] = rowWidth;
+    naturalWidth = std::max(naturalWidth, rowWidth + padx * 2);
+  }
+  lineHeight += std::max(1, DPI_SCALE(1));
+  const CRect base = m_layout->GetContentRect();
+  const int currentWidth = base.Width();
+  if (currentWidth <= 0)
+    return;
+  // min_width / max_width 指词条文字区域的最小、最大宽度；
+  // 行尾三角按钮固定占用额外一列，词条区宽度在配置值之外再加上这一列。
+  const int minWidth = std::max(
+      currentWidth, DPI_SCALE(m_glossaryConfig.min_width) + toggleReserve);
+  const int maxWidth = std::max(
+      minWidth, DPI_SCALE(m_glossaryConfig.max_width) + toggleReserve);
+  const int targetWidth = std::max(currentWidth,
+                                   std::min(maxWidth, std::max(minWidth,
+                                                               naturalWidth)));
+  const int textLeft = base.left + padx;
+  const int sbRight =
+      base.left + targetWidth - std::max(4, DPI_SCALE(6));
+  const int sbLeft = sbRight - scrollbarWidth;
+  int usableWidth = std::max(1, targetWidth - padx * 2);
+  auto rowNeedsToggle = [&contentWidths](size_t r, int width) {
+    return contentWidths[r] > width;
+  };
+  // 只有折叠宽度下确实有内容放不完的行才允许保持展开。
+  if (m_glossaryExpanded >= static_cast<int>(rows.size()) ||
+      (m_glossaryExpanded >= 0 &&
+       !rowNeedsToggle(static_cast<size_t>(m_glossaryExpanded), usableWidth)))
+    m_glossaryExpanded = -1;
+  // 展开时为右侧滚动条留出宽度，正文在剩余宽度内折行。
+  if (m_glossaryExpanded >= 0)
+    usableWidth = std::max(40, sbLeft - scrollbarGap - textLeft);
+  // 是否需要 "..." 和三角按钮按实际可用宽度判断：展开后滚动条占位，
+  // 原本一行放得下的行若因此放不下，同样截断并给出按钮。
+  std::vector<bool> rowToggles(rows.size(), false);
+  for (size_t r = 0; r < rows.size(); ++r)
+    rowToggles[r] = rowNeedsToggle(r, usableWidth);
+
+  const uint32_t textColor =
+      GlossaryColorOr(m_style.text_color, 0xff000000);
+  const uint32_t labelColor =
+      GlossaryColorOr(m_style.label_text_color, textColor);
+  const uint32_t candidateColor =
+      GlossaryColorOr(m_style.candidate_text_color, textColor);
+  const uint32_t prefixColor =
+      GlossaryColorOr(m_style.comment_text_color, labelColor);
+  // 词条正文与候选字颜色对调：可点击的外文词用候选字色，
+  // 其余不可点击的词条文字用原先可点击外文词的标签色；行首前缀保持注释色。
+  const uint32_t clickColor = candidateColor;
+  const uint32_t glossTextColor = labelColor;
+  const int areaTop = base.bottom;
+  int y = 0;
+  int lastRowBottom = 0;
+  for (size_t r = 0; r < rows.size(); ++r) {
+    const auto& row = rows[r];
+    int x = padx;
+    const bool hit = row.hit;
+    uint32_t prefixDrawColor = hit ? prefixColor : HALF_ALPHA_COLOR(prefixColor);
+    if (!COLORNOTTRANSPARENT(prefixDrawColor))
+      prefixDrawColor = hit ? labelColor : HALF_ALPHA_COLOR(labelColor);
+    const bool expanded = m_glossaryExpanded == static_cast<int>(r);
+    const bool needToggle = rowToggles[r];
+    const std::vector<bamboo::GlossarySpan>& contentSpans = contentSpansOf(row);
+    if (expanded) {
+      // n41：展开后不再重复显示摘要行，也不画 "..."——从本行行顶开始只显示一份完整内容。
+      // 首行右侧仍为 ▲ 按钮留出一列（点击可收起），其后各行占满整个可用宽度。
+      const int rowTopY = y;
+      const int firstLineLimit = std::max(1, usableWidth - toggleReserve);
+      bool firstLine = true;
+      auto placeExpandedPart = [&](const std::wstring& part, uint32_t color,
+                                   bool clickable,
+                                   const std::wstring& commit) {
+        size_t offset = 0;
+        while (offset < part.size()) {
+          const int limit = firstLine ? firstLineLimit : usableWidth;
+          const int remain = limit - x;
+          if (remain <= 0) {
+            firstLine = false;
+            x = padx;
+            y += lineHeight + lineGap;
+            continue;
+          }
+          // 找到当前行剩余宽度内能放下的最长前缀（不拆代理对）。
+          size_t lo = 1, hi = part.size() - offset, best = 0;
+          while (lo <= hi) {
+            const size_t mid = lo + (hi - lo) / 2;
+            size_t end = std::min(part.size(), offset + mid);
+            if (end < part.size() && part[end - 1] >= 0xD800 &&
+                part[end - 1] <= 0xDBFF && part[end] >= 0xDC00 &&
+                part[end] <= 0xDFFF)
+              --end;
+            if (end <= offset) {
+              lo = mid + 1;
+              continue;
+            }
+            float cw = 0, ch = 0;
+            if (measure(part.substr(offset, end - offset), &cw, &ch) &&
+                cw <= static_cast<float>(remain)) {
+              best = end - offset;
+              lo = mid + 1;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          if (best == 0) {
+            // 当前行连一个字符都放不下：非行首时换行重试；行首则至少放一个码点，避免死循环。
+            if (firstLine || x > padx) {
+              firstLine = false;
+              x = padx;
+              y += lineHeight + lineGap;
+              continue;
+            }
+            best = 1;
+            if (offset + 1 < part.size() && part[offset] >= 0xD800 &&
+                part[offset] <= 0xDBFF && part[offset + 1] >= 0xDC00 &&
+                part[offset + 1] <= 0xDFFF)
+              best = 2;
+          }
+          const std::wstring piece = part.substr(offset, best);
+          float pieceWidth = 0, pieceHeight = 0;
+          measure(piece, &pieceWidth, &pieceHeight);
+          const int w = std::max(1, static_cast<int>(std::ceil(pieceWidth)));
+          const int visible = std::max(1, std::min(w, remain));
+          CRect rect(base.left + x, areaTop + pady + y,
+                     base.left + x + visible, areaTop + pady + y + lineHeight);
+          GlossaryDrawItem item;
+          item.rect = rect;
+          item.text = piece;
+          item.color = color;
+          item.clickable = clickable;
+          m_glossaryDrawItems.push_back(std::move(item));
+          if (clickable) {
+            CRect hitRect = rect;
+            hitRect.InflateRect(std::max(1, DPI_SCALE(1)), 0);
+            GlossaryHit spanHit;
+            spanHit.rect = hitRect;
+            spanHit.commit = commit;
+            spanHit.toggle = -1;
+            m_glossaryHits.push_back(std::move(spanHit));
+          }
+          x += w;
+          offset += best;
+          if (offset < part.size()) {
+            firstLine = false;
+            x = padx;
+            y += lineHeight + lineGap;
+          }
+        }
+      };
+      placeExpandedPart(prefixes[r], prefixDrawColor, false, L"");
+      for (const auto& span : contentSpans) {
+        const bool clickable = span.clickable && !span.commit.empty();
+        const uint32_t color = clickable ? clickColor : glossTextColor;
+        placeExpandedPart(span.text, color, clickable, span.commit);
+      }
+      // 首行行尾的 ▲（点击收起），列位置与折叠态的 ▼ 对齐。
+      const int cellLeft = padx + usableWidth - toggleCellWidth;
+      CRect cell(base.left + cellLeft, areaTop + pady + rowTopY,
+                 base.left + cellLeft + toggleCellWidth,
+                 areaTop + pady + rowTopY + lineHeight);
+      GlossaryDrawItem tri;
+      tri.rect = cell;
+      tri.color = clickColor;
+      tri.glyph = 2;
+      m_glossaryDrawItems.push_back(std::move(tri));
+      GlossaryHit toggleHit;
+      toggleHit.rect = cell;
+      toggleHit.rect.InflateRect(DPI_SCALE(2), 0);
+      toggleHit.toggle = static_cast<int>(r);
+      m_glossaryHits.push_back(std::move(toggleHit));
+      lastRowBottom = y + lineHeight;
+      y = lastRowBottom + rowGap;
+      continue;
+    }
+    // 折叠摘要只占一行；需要展开时行尾留给 "..." 和固定一列的三角按钮。
+    const int rowBudget =
+        std::max(1, usableWidth - (needToggle ? toggleReserve : 0));
+    float dotsWidth = 0, dotsHeight = 0;
+    if (needToggle)
+      measure(L"...", &dotsWidth, &dotsHeight);
+    const int dotsWidthPx =
+        needToggle ? std::max(1, static_cast<int>(std::ceil(dotsWidth))) : 0;
+    const int textLimit = padx + rowBudget - dotsWidthPx;
+    bool lineFull = false;
+    // 折叠摘要一行尽量显示完整：放得下就全部显示（不出现三角按钮），
+    // 放不下时截到行尾文字预算并在行尾补 "..."，行尾固定一列画三角按钮。
+    auto placeSummaryPart = [&](const std::wstring& part, float width,
+                                uint32_t color, bool clickable,
+                                const std::wstring& commit) {
+      if (lineFull || part.empty())
+        return;
+      const int fullWidth = std::max(1, static_cast<int>(std::ceil(width)));
+      std::wstring piece = part;
+      float pieceWidth = width;
+      if (x + fullWidth > textLimit) {
+        const int remain = textLimit - x;
+        if (remain <= 0) {
+          lineFull = true;
+          return;
+        }
+        // 整个词放不下：按字符测量截取能放下的前缀；可点击词仍提交完整单词。
+        size_t lo = 1, hi = part.size(), best = 0;
+        while (lo <= hi) {
+          const size_t mid = lo + (hi - lo) / 2;
+          size_t end = std::min(part.size(), mid);
+          if (end < part.size() && part[end - 1] >= 0xD800 &&
+              part[end - 1] <= 0xDBFF && part[end] >= 0xDC00 &&
+              part[end] <= 0xDFFF)
+            --end;
+          if (end == 0) {
+            lo = mid + 1;
+            continue;
+          }
+          float cw = 0, ch = 0;
+          if (measure(part.substr(0, end), &cw, &ch) &&
+              cw <= static_cast<float>(remain)) {
+            best = end;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        if (best == 0) {
+          lineFull = true;
+          return;
+        }
+        piece = part.substr(0, best);
+        float ch = 0;
+        measure(piece, &pieceWidth, &ch);
+        lineFull = true;
+      }
+      const int w = std::max(1, static_cast<int>(std::ceil(pieceWidth)));
+      const int visible = std::max(1, std::min(w, textLimit - x));
+      CRect rect(base.left + x, areaTop + pady + y,
+                 base.left + x + visible, areaTop + pady + y + lineHeight);
+      GlossaryDrawItem item;
+      item.rect = rect;
+      item.text = piece;
+      item.color = color;
+      item.clickable = clickable;
+      m_glossaryDrawItems.push_back(std::move(item));
+      if (clickable) {
+        CRect hitRect = rect;
+        hitRect.InflateRect(std::max(1, DPI_SCALE(1)), 0);
+        GlossaryHit spanHit;
+        spanHit.rect = hitRect;
+        spanHit.commit = commit;
+        spanHit.toggle = -1;
+        m_glossaryHits.push_back(std::move(spanHit));
+      }
+      x += w;
+    };
+    placeSummaryPart(prefixes[r], prefixWidths[r], prefixDrawColor, false, L"");
+    for (const auto& span : contentSpans) {
+      float sw = 0, sh = 0;
+      measure(span.text, &sw, &sh);
+      const bool clickable = span.clickable && !span.commit.empty();
+      const uint32_t color = clickable ? clickColor : glossTextColor;
+      placeSummaryPart(span.text, sw, color, clickable, span.commit);
+    }
+    if (needToggle) {
+      const int dotsLeft = padx + rowBudget - dotsWidthPx;
+      if (dotsWidthPx > 0) {
+        GlossaryDrawItem dots;
+        dots.rect = CRect(base.left + dotsLeft, areaTop + pady + y,
+                          base.left + dotsLeft + dotsWidthPx,
+                          areaTop + pady + y + lineHeight);
+        dots.text = L"...";
+        dots.color = glossTextColor;
+        m_glossaryDrawItems.push_back(std::move(dots));
+      }
+      const int cellLeft = padx + usableWidth - toggleCellWidth;
+      CRect cell(base.left + cellLeft, areaTop + pady + y,
+                 base.left + cellLeft + toggleCellWidth,
+                 areaTop + pady + y + lineHeight);
+      GlossaryDrawItem tri;
+      tri.rect = cell;
+      tri.color = clickColor;
+      tri.glyph = 1;
+      m_glossaryDrawItems.push_back(std::move(tri));
+      GlossaryHit toggleHit;
+      toggleHit.rect = cell;
+      toggleHit.rect.InflateRect(DPI_SCALE(2), 0);
+      toggleHit.toggle = static_cast<int>(r);
+      m_glossaryHits.push_back(std::move(toggleHit));
+    }
+    lastRowBottom = y + lineHeight;
+    y = lastRowBottom + rowGap;
+  }
+  const int contentHeight = pady + lastRowBottom + pady;
+  // 展开全文后的学习区高度不超过工作区的 40%，超出部分用滚轮滚动查看。
+  int capHeight = 0;
+  if (m_glossaryExpanded >= 0) {
+    RECT workArea{};
+    HMONITOR mon = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (mon && GetMonitorInfo(mon, &info))
+      workArea = info.rcWork;
+    const int workHeight = workArea.bottom - workArea.top;
+    if (workHeight > 0)
+      capHeight =
+          std::max(1, static_cast<int>(std::floor(workHeight * 0.40)));
+  }
+  int visibleHeight = contentHeight;
+  if (capHeight > 0 && visibleHeight > capHeight)
+    visibleHeight = capHeight;
+  m_glossaryMaxScroll = std::max(0, contentHeight - visibleHeight);
+  m_glossaryScroll =
+      std::max(0, std::min(m_glossaryScroll, m_glossaryMaxScroll));
+  if (m_glossaryScroll > 0) {
+    for (auto& item : m_glossaryDrawItems)
+      item.rect.OffsetRect(0, -m_glossaryScroll);
+    for (auto& hit : m_glossaryHits)
+      hit.rect.OffsetRect(0, -m_glossaryScroll);
+  }
+  if (m_glossaryMaxScroll > 0) {
+    const int trackTop = areaTop + pady;
+    const int trackBottom = areaTop + visibleHeight - pady;
+    const int trackHeight = std::max(1, trackBottom - trackTop);
+    m_glossaryScrollbarTrack = CRect(sbLeft, trackTop, sbRight, trackBottom);
+    int thumbHeight = static_cast<int>(std::lround(
+        static_cast<double>(trackHeight) * visibleHeight / contentHeight));
+    thumbHeight = std::max(scrollbarWidth, thumbHeight);
+    thumbHeight = std::min(trackHeight, thumbHeight);
+    const int thumbTop =
+        trackTop + static_cast<int>(std::lround(
+                       static_cast<double>(trackHeight - thumbHeight) *
+                       m_glossaryScroll / m_glossaryMaxScroll));
+    m_glossaryScrollbarThumb =
+        CRect(sbLeft, thumbTop, sbRight, thumbTop + thumbHeight);
+  }
+  const int areaHeight = visibleHeight;
+  m_glossaryArea = CRect(base.left, areaTop, base.left + targetWidth,
+                         areaTop + areaHeight);
+  m_glossaryDivider = CRect(base.left, areaTop, base.left + targetWidth,
+                            areaTop + dividerHeight);
+  const int deltaWidth = targetWidth - currentWidth;
+  if (deltaWidth > 0) {
+    m_layout->GetContentSize().cx += deltaWidth;
+    m_layout->GetContentRect().right += deltaWidth;
+  }
+  m_layout->GetContentSize().cy += areaHeight;
+  m_layout->GetContentRect().bottom += areaHeight;
+  m_glossaryScrollStep = std::max(1, (lineHeight + lineGap) * 3);
+  m_glossaryHasArea = true;
+}
+
+void WeaselPanel::_DrawGlossaryText(const wstring& text,
+                                    const CRect& rect,
+                                    uint32_t color) {
+  if (text.empty() || !m_glossaryFormat || !m_pD2D ||
+      !m_pD2D->m_pWriteFactory)
+    return;
+  ComPtr<IDWriteTextLayout> layout;
+  HRESULT hr = m_pD2D->m_pWriteFactory->CreateTextLayout(
+      text.c_str(), static_cast<UINT32>(text.size()), m_glossaryFormat.Get(),
+      static_cast<float>(std::max(1, rect.Width())),
+      static_cast<float>(std::max(1, rect.Height())),
+      reinterpret_cast<IDWriteTextLayout**>(layout.GetAddressOf()));
+  if (FAILED(hr) || !layout)
+    return;
+  m_pD2D->DrawTextLayout(layout, static_cast<float>(rect.left),
+                         static_cast<float>(rect.top), color);
+}
+
+// glyph: 1=朝下的三角（可点击展开）；2=朝上的三角（已展开，可点击收起）。
+void WeaselPanel::_DrawGlossaryGlyph(int glyph,
+                                     const CRect& rect,
+                                     uint32_t color) {
+  if ((glyph != 1 && glyph != 2) || !m_pD2D || !m_pD2D->dc ||
+      !m_pD2D->d2Factory || !m_pD2D->m_pBrush)
+    return;
+  const int glyphWidth = std::max(
+      DPI_SCALE(9),
+      static_cast<int>(
+          std::lround(DPI_SCALE(m_glossaryConfig.font_size * 1.10f))));
+  const int glyphHeight = std::max(
+      DPI_SCALE(6),
+      static_cast<int>(
+          std::lround(DPI_SCALE(m_glossaryConfig.font_size * 0.65f))));
+  const float w = static_cast<float>(
+      std::max(2, std::min(glyphWidth, rect.Width() - DPI_SCALE(4))));
+  const float h = static_cast<float>(
+      std::max(2, std::min(glyphHeight, rect.Height() - DPI_SCALE(2))));
+  const float cx =
+      (static_cast<float>(rect.left) + static_cast<float>(rect.right)) / 2.0f;
+  const float cy =
+      (static_cast<float>(rect.top) + static_cast<float>(rect.bottom)) / 2.0f;
+  const float halfW = w / 2.0f;
+  const float halfH = h / 2.0f;
+  const D2D1_POINT_2F p1 = glyph == 1
+                               ? D2D1::Point2F(cx - halfW, cy - halfH)
+                               : D2D1::Point2F(cx - halfW, cy + halfH);
+  const D2D1_POINT_2F p2 = glyph == 1
+                               ? D2D1::Point2F(cx + halfW, cy - halfH)
+                               : D2D1::Point2F(cx + halfW, cy + halfH);
+  const D2D1_POINT_2F p3 = glyph == 1 ? D2D1::Point2F(cx, cy + halfH)
+                                      : D2D1::Point2F(cx, cy - halfH);
+  ComPtr<ID2D1PathGeometry> geometry;
+  if (FAILED(
+          m_pD2D->d2Factory->CreatePathGeometry(geometry.GetAddressOf())))
+    return;
+  ComPtr<ID2D1GeometrySink> sink;
+  if (FAILED(geometry->Open(sink.GetAddressOf())))
+    return;
+  sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+  sink->BeginFigure(p1, D2D1_FIGURE_BEGIN_FILLED);
+  sink->AddLine(p2);
+  sink->AddLine(p3);
+  sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+  if (FAILED(sink->Close()))
+    return;
+  m_pD2D->SetBrushColor(color);
+  m_pD2D->dc->FillGeometry(geometry.Get(), m_pD2D->m_pBrush.Get());
+}
+
+void WeaselPanel::_DrawGlossary() {
+  if (!m_glossaryHasArea || !m_pD2D || !m_pD2D->dc)
+    return;
+  const uint32_t customBackground =
+      GlossaryBackgroundColor(m_glossaryConfig.background);
+  if (customBackground) {
+    IsToRoundStruct roundInfo;
+    roundInfo.IsTopLeftNeedToRound = false;
+    roundInfo.IsTopRightNeedToRound = false;
+    _HighlightRect(m_glossaryArea, 0, 0, customBackground, 0, 0, roundInfo);
+  } else if (COLORNOTTRANSPARENT(m_style.border_color)) {
+    m_pD2D->SetBrushColor(m_style.border_color);
+    m_pD2D->dc->FillRectangle(
+        D2D1::RectF(static_cast<float>(m_glossaryDivider.left),
+                    static_cast<float>(m_glossaryDivider.top),
+                    static_cast<float>(m_glossaryDivider.right),
+                    static_cast<float>(m_glossaryDivider.bottom)),
+        m_pD2D->m_pBrush.Get());
+  }
+  m_pD2D->dc->PushAxisAlignedClip(
+      D2D1::RectF(static_cast<float>(m_glossaryArea.left),
+                  static_cast<float>(m_glossaryArea.top),
+                  static_cast<float>(m_glossaryArea.right),
+                  static_cast<float>(m_glossaryArea.bottom)),
+      D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  for (const auto& item : m_glossaryDrawItems) {
+    if (item.glyph != 0)
+      _DrawGlossaryGlyph(item.glyph, item.rect, item.color);
+    else
+      _DrawGlossaryText(item.text, item.rect, item.color);
+  }
+  if (m_glossaryMaxScroll > 0 && m_pD2D->m_pBrush) {
+    const uint32_t labelColor = GlossaryColorOr(
+        m_style.label_text_color,
+        GlossaryColorOr(m_style.text_color, 0xff000000));
+    const uint32_t commentColor =
+        GlossaryColorOr(m_style.comment_text_color, labelColor);
+    const uint32_t trackColor = HALF_ALPHA_COLOR(labelColor);
+    if (COLORNOTTRANSPARENT(trackColor)) {
+      m_pD2D->SetBrushColor(trackColor);
+      m_pD2D->dc->FillRectangle(
+          D2D1::RectF(static_cast<float>(m_glossaryScrollbarTrack.left),
+                      static_cast<float>(m_glossaryScrollbarTrack.top),
+                      static_cast<float>(m_glossaryScrollbarTrack.right),
+                      static_cast<float>(m_glossaryScrollbarTrack.bottom)),
+          m_pD2D->m_pBrush.Get());
+    }
+    m_pD2D->SetBrushColor(commentColor);
+    m_pD2D->dc->FillRectangle(
+        D2D1::RectF(static_cast<float>(m_glossaryScrollbarThumb.left),
+                    static_cast<float>(m_glossaryScrollbarThumb.top),
+                    static_cast<float>(m_glossaryScrollbarThumb.right),
+                    static_cast<float>(m_glossaryScrollbarThumb.bottom)),
+        m_pD2D->m_pBrush.Get());
+  }
+  m_pD2D->dc->PopAxisAlignedClip();
+}
+
+bool WeaselPanel::_WenquxingHitTest(CPoint pt,
+                                    std::wstring* commit,
+                                    int* toggleIndex) {
+  if (commit)
+    commit->clear();
+  if (toggleIndex)
+    *toggleIndex = -1;
+  if (!m_wenquxingHasArea || !m_wenquxingArea.PtInRect(pt))
+    return false;
+  for (const auto& hit : m_wenquxingHits) {
+    if (!hit.rect.PtInRect(pt))
+      continue;
+    if (hit.toggle >= 0) {
+      if (toggleIndex)
+        *toggleIndex = hit.toggle;
+      return true;
+    }
+    if (commit)
+      *commit = hit.commit;
+    return true;
+  }
+  return false;
+}
+
+void WeaselPanel::_PrepareWenquxing() {
+  m_wenquxingDrawItems.clear();
+  m_wenquxingHits.clear();
+  m_wenquxingFormat.Reset();
+  m_wenquxingWrapFormat.Reset();
+  m_wenquxingEntries.clear();
+  m_wenquxingAll.clear();
+  m_wenquxingHasArea = false;
+  m_wenquxingMaxScroll = 0;
+  m_wenquxingScrollStep = 0;
+  m_wenquxingScrollbarTrack.SetRectEmpty();
+  m_wenquxingScrollbarThumb.SetRectEmpty();
+  // n44：keepRotation=true 只收起展开/滚动，保留「。」轮换位置与签名。
+  // 候选列表短暂清空（keyup 触发的 hide_candidates/count=0 瞬态）不是新的
+  // 输入，不能把轮换位置清零，否则每次「。」后都会回到第一条。
+  auto resetState = [this](bool keepRotation) {
+    m_wenquxingExpanded = -1;
+    m_wenquxingScroll = 0;
+    m_wenquxingMaxScroll = 0;
+    if (!keepRotation) {
+      m_wenquxingRotation = 0;
+      m_wenquxingSignature.clear();
+    }
+  };
+  if (!m_layout || !m_pD2D || !m_pD2D->m_pWriteFactory) {
+    weasel::bamboo::DiagLog(L"wxdiag: prepare reset reason=no-layout");
+    resetState(false);
+    return;
+  }
+  m_wenquxingConfig = m_extConfig.Get().wenquxing;
+  m_wenquxingConfig.Sanitize();
+  // 竖排文字/全屏布局由各自排版器控制整窗几何；词条区只在普通候选窗启用。
+  if (!m_wenquxingConfig.enabled || hide_candidates ||
+      m_candidateCount <= 0 || m_glossaryHasArea ||
+      m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT ||
+      m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN ||
+      IS_FULLSCREENLAYOUT(m_style)) {
+    weasel::bamboo::DiagLog(
+        L"wxdiag: prepare reset reason=disabled enabled=" +
+        std::to_wstring(m_wenquxingConfig.enabled ? 1 : 0) + L" hide=" +
+        std::to_wstring(hide_candidates ? 1 : 0) + L" count=" +
+        std::to_wstring(m_candidateCount) + L" gloss=" +
+        std::to_wstring(m_glossaryHasArea ? 1 : 0) + L" layout=" +
+        std::to_wstring(m_style.layout_type) + L" rot=" +
+        std::to_wstring(m_wenquxingRotation));
+    const bool transient =
+        m_wenquxingConfig.enabled && !m_glossaryHasArea &&
+        m_style.layout_type != UIStyle::LAYOUT_VERTICAL_TEXT &&
+        m_style.layout_type != UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN &&
+        !IS_FULLSCREENLAYOUT(m_style) &&
+        (hide_candidates || m_candidateCount <= 0);
+    resetState(transient);
+    return;
+  }
+
+  std::vector<std::wstring> candidates;
+  candidates.reserve(static_cast<size_t>(m_candidateCount));
+  for (int i = 0;
+       i < m_candidateCount &&
+       i < static_cast<int>(m_ctx.cinfo.candies.size());
+       ++i)
+    candidates.push_back(m_ctx.cinfo.candies[static_cast<size_t>(i)].str);
+  // n42：保留全部命中（不按 max_rows 截断），「。」轮换与「，」上屏首条都按
+  // 全部命中计算：total>=3 时轮换；total==2 时上屏下一条；total<2 时「，」上屏
+  // 唯一一条，「。」交给输入法当普通句号。显示仍只取从 rotation 起的 max_rows 条。
+  std::vector<bamboo::WenquxingEntry> all =
+      bamboo::BuildWenquxingEntriesAll(candidates, m_ctx.cinfo.highlighted,
+                                       m_wenquxingConfig, 6);
+  if (all.empty()) {
+    weasel::bamboo::DiagLog(L"wxdiag: prepare reset reason=no-hits count=" +
+                            std::to_wstring(candidates.size()));
+    resetState(false);
+    return;
+  }
+
+  // 候选、高亮或配置变化后收起已展开项并回到顶部。
+  std::wstring signature;
+  signature.reserve(256);
+  signature += std::to_wstring(m_ctx.cinfo.highlighted);
+  for (const auto& c : candidates) {
+    signature += L'\x1f';
+    signature += c;
+  }
+  signature += L'\x1f';
+  signature += m_wenquxingConfig.enabled_packs;
+  auto addNumber = [&signature](int value) {
+    signature += L'|';
+    signature += std::to_wstring(value);
+  };
+  addNumber(m_wenquxingConfig.max_rows);
+  addNumber(m_wenquxingConfig.max_chars);
+  addNumber(m_wenquxingConfig.min_title_len);
+  addNumber(m_wenquxingConfig.min_seg_len);
+  addNumber(m_wenquxingConfig.font_size);
+  addNumber(m_wenquxingConfig.min_width);
+  addNumber(m_wenquxingConfig.max_width);
+  addNumber(m_wenquxingConfig.continuous ? 1 : 0);
+  addNumber(m_wenquxingConfig.show_source ? 1 : 0);
+  signature += L'|';
+  signature += m_wenquxingConfig.background;
+  if (signature != m_wenquxingSignature) {
+    std::wstring first = candidates.empty() ? L"" : candidates[0].substr(0, 12);
+    weasel::bamboo::DiagLog(
+        L"wxdiag: sig change hl=" + std::to_wstring(m_ctx.cinfo.highlighted) +
+        L" cands=" + std::to_wstring(candidates.size()) + L" total=" +
+        std::to_wstring(all.size()) + L" rot=" +
+        std::to_wstring(m_wenquxingRotation) + L" first=" + first);
+    m_wenquxingSignature = signature;
+    m_wenquxingExpanded = -1;
+    m_wenquxingScroll = 0;
+    m_wenquxingRotation = 0;
+  }
+  const size_t total = all.size();
+  if (m_wenquxingRotation >= total)
+    m_wenquxingRotation = 0;
+  const size_t visible =
+      std::min(total, static_cast<size_t>(std::max(1, m_wenquxingConfig.max_rows)));
+  m_wenquxingEntries.clear();
+  m_wenquxingEntries.reserve(visible);
+  for (size_t i = 0; i < visible; ++i)
+    m_wenquxingEntries.push_back(all[(m_wenquxingRotation + i) % total]);
+  m_wenquxingAll = std::move(all);
+  if (m_wenquxingExpanded >= static_cast<int>(m_wenquxingEntries.size()))
+    m_wenquxingExpanded = -1;
+
+  m_wenquxingFormat = m_pD2D->GetOrCreateTextFormat(
+      m_style.font_face, m_wenquxingConfig.font_size,
+      DWRITE_WORD_WRAPPING_NO_WRAP);
+  m_wenquxingWrapFormat = m_pD2D->GetOrCreateTextFormat(
+      m_style.font_face, m_wenquxingConfig.font_size,
+      DWRITE_WORD_WRAPPING_WRAP);
+  if (!m_wenquxingFormat || !m_wenquxingWrapFormat) {
+    resetState(false);
+    return;
+  }
+
+  auto measure = [this](const std::wstring& text, float* width,
+                        float* height) -> bool {
+    *width = 0;
+    *height = 0;
+    if (text.empty() || !m_wenquxingFormat || !m_pD2D ||
+        !m_pD2D->m_pWriteFactory)
+      return false;
+    ComPtr<IDWriteTextLayout> layout;
+    HRESULT hr = m_pD2D->m_pWriteFactory->CreateTextLayout(
+        text.c_str(), static_cast<UINT32>(text.size()),
+        m_wenquxingFormat.Get(), 100000.0f, 1000.0f,
+        reinterpret_cast<IDWriteTextLayout**>(layout.GetAddressOf()));
+    if (FAILED(hr) || !layout)
+      return false;
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics)))
+      return false;
+    *width = metrics.widthIncludingTrailingWhitespace;
+    *height = metrics.height;
+    return true;
+  };
+  auto measureWrapped = [this](const std::wstring& text, int width,
+                               float* outHeight) -> bool {
+    *outHeight = 0;
+    if (text.empty() || !m_wenquxingWrapFormat || !m_pD2D ||
+        !m_pD2D->m_pWriteFactory)
+      return false;
+    ComPtr<IDWriteTextLayout> layout;
+    HRESULT hr = m_pD2D->m_pWriteFactory->CreateTextLayout(
+        text.c_str(), static_cast<UINT32>(text.size()),
+        m_wenquxingWrapFormat.Get(), static_cast<float>(std::max(1, width)),
+        100000.0f,
+        reinterpret_cast<IDWriteTextLayout**>(layout.GetAddressOf()));
+    if (FAILED(hr) || !layout)
+      return false;
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics)))
+      return false;
+    *outHeight = metrics.height;
+    return true;
+  };
+
+  const int padx = std::max(8, DPI_SCALE(10));
+  const int pady = std::max(6, DPI_SCALE(8));
+  const int rowGap = std::max(4, DPI_SCALE(6));
+  const int lineGap = std::max(1, DPI_SCALE(2));
+  const int dividerHeight = std::max(1, DPI_SCALE(1));
+  const int scrollbarWidth = std::max(5, DPI_SCALE(6));
+  const int scrollbarGap = std::max(3, DPI_SCALE(4));
+  const int tokenGap = std::max(2, DPI_SCALE(4));
+
+  const uint32_t textColor =
+      GlossaryColorOr(m_style.text_color, 0xff000000);
+  const uint32_t labelColor =
+      GlossaryColorOr(m_style.label_text_color, textColor);
+  const uint32_t candidateColor =
+      GlossaryColorOr(m_style.candidate_text_color, textColor);
+  const uint32_t commentColor =
+      GlossaryColorOr(m_style.comment_text_color, labelColor);
+
+  auto brief = [](const std::wstring& full, int maxChars,
+                  bool* truncated) -> std::wstring {
+    *truncated = false;
+    std::wstring one;
+    one.reserve(full.size());
+    for (size_t i = 0; i < full.size(); ++i) {
+      const wchar_t c = full[i];
+      if (c == L'\r') {
+        if (i + 1 < full.size() && full[i + 1] == L'\n')
+          continue;
+        one += L' ';
+      } else if (c == L'\n') {
+        one += L' ';
+      } else {
+        one += c;
+      }
+    }
+    size_t a = 0, b = one.size();
+    while (a < b && std::iswspace(one[a]))
+      ++a;
+    while (b > a && std::iswspace(one[b - 1]))
+      --b;
+    one = one.substr(a, b - a);
+    if (static_cast<int>(one.size()) > maxChars) {
+      *truncated = true;
+      one.resize(static_cast<size_t>(maxChars));
+      if (!one.empty() && one.back() >= 0xD800 && one.back() <= 0xDBFF)
+        one.pop_back();
+      one += L'\u2026';
+    }
+    return one;
+  };
+
+  struct Token {
+    std::wstring text;
+    float width = 0;
+    float height = 0;
+    uint32_t color = 0;
+    bool clickable = false;
+    bool underline = false;
+    std::wstring commit;
+    int toggle = -1;
+  };
+  struct Row {
+    std::vector<Token> tokens;
+    std::wstring full;
+    std::wstring key;
+    float naturalWidth = 0;
+  };
+  std::vector<Row> rows;
+  rows.reserve(m_wenquxingEntries.size());
+  int lineHeight = 0;
+  int naturalWidth = 0;
+  for (size_t i = 0; i < m_wenquxingEntries.size(); ++i) {
+    const auto& e = m_wenquxingEntries[i];
+    Row row;
+    row.full = e.text;
+    row.key = e.key;
+    auto addToken = [&row, &measure, &lineHeight](std::wstring text,
+                                                  uint32_t color,
+                                                  bool clickable,
+                                                  bool underline,
+                                                  const std::wstring& commit,
+                                                  int toggle) {
+      Token t;
+      float w = 0, h = 0;
+      measure(text, &w, &h);
+      t.text = std::move(text);
+      t.width = w;
+      t.height = h;
+      t.color = color;
+      t.clickable = clickable;
+      t.underline = underline;
+      t.commit = commit;
+      t.toggle = toggle;
+      lineHeight = std::max(lineHeight, static_cast<int>(std::ceil(h)));
+      row.tokens.push_back(std::move(t));
+    };
+    std::wstring number;
+    if (i < 20)
+      number += static_cast<wchar_t>(0x2460 + i);
+    else
+      number += std::to_wstring(i + 1);
+    addToken(number, commentColor, false, false, L"", -1);
+    bool truncated = false;
+    const std::wstring summary =
+        brief(e.text, m_wenquxingConfig.max_chars, &truncated);
+    addToken(L"\u3014" + summary + L"\u3015", textColor, true, false, e.text,
+             -1);
+    if (truncated) {
+      const bool expanded = m_wenquxingExpanded == static_cast<int>(i);
+      addToken(expanded ? L"收起" : L"展开全文", candidateColor, true, true,
+               L"", static_cast<int>(i));
+    }
+    if (m_wenquxingConfig.show_source) {
+      const std::wstring source =
+          e.pack_title.empty() ? e.pack_id : e.pack_title;
+      if (!source.empty())
+        addToken(source, labelColor, false, false, L"", -1);
+    }
+    float natural = 0;
+    for (const auto& t : row.tokens)
+      natural += t.width + tokenGap;
+    if (!row.tokens.empty())
+      natural -= tokenGap;
+    row.naturalWidth = natural;
+    naturalWidth =
+        std::max(naturalWidth, static_cast<int>(std::ceil(natural)) + padx * 2);
+    rows.push_back(std::move(row));
+  }
+  if (lineHeight <= 0) {
+    resetState(false);
+    return;
+  }
+  lineHeight += std::max(1, DPI_SCALE(1));
+
+  const CRect base = m_layout->GetContentRect();
+  const int currentWidth = base.Width();
+  if (currentWidth <= 0) {
+    resetState(false);
+    return;
+  }
+  const int minWidth =
+      std::max(currentWidth, DPI_SCALE(m_wenquxingConfig.min_width));
+  const int maxWidth =
+      std::max(minWidth, DPI_SCALE(m_wenquxingConfig.max_width));
+  const int targetWidth =
+      std::max(currentWidth,
+               std::min(maxWidth, std::max(minWidth, naturalWidth)));
+  const int textLeft = base.left + padx;
+  const int sbRight =
+      base.left + targetWidth - std::max(4, DPI_SCALE(6));
+  const int sbLeft = sbRight - scrollbarWidth;
+  int usableWidth = std::max(1, targetWidth - padx * 2);
+  if (m_wenquxingExpanded >= 0)
+    usableWidth = std::max(40, sbLeft - scrollbarGap - textLeft);
+
+  const int areaTop = base.bottom;
+  const int contentTop = areaTop + pady;
+  int y = 0;
+  int lastBottom = 0;
+  const int rowAdvance = lineHeight + lineGap;
+  int x = 0;
+  auto placeChunk = [&](const std::wstring& part, int w, uint32_t color,
+                        bool clickable, bool underline,
+                        const std::wstring& commit, int toggle) {
+    if (x > 0 && x + w > usableWidth) {
+      x = 0;
+      y += rowAdvance;
+    }
+    const int drawWidth = std::min(w, usableWidth);
+    CRect rect(textLeft + x, contentTop + y, textLeft + x + drawWidth,
+               contentTop + y + lineHeight);
+    WenquxingDrawItem item;
+    item.rect = rect;
+    item.text = part;
+    item.color = color;
+    item.clickable = clickable;
+    item.underline = underline && clickable;
+    m_wenquxingDrawItems.push_back(std::move(item));
+    if (clickable) {
+      CRect hitRect = rect;
+      hitRect.InflateRect(std::max(1, DPI_SCALE(1)), 0);
+      WenquxingHit hit;
+      hit.rect = hitRect;
+      hit.commit = commit;
+      hit.toggle = toggle;
+      m_wenquxingHits.push_back(std::move(hit));
+    }
+    x += w;
+  };
+  auto placeToken = [&](const Token& t) {
+    const int fullWidth =
+        std::max(1, static_cast<int>(std::ceil(t.width)));
+    if (fullWidth <= usableWidth) {
+      placeChunk(t.text, fullWidth, t.color, t.clickable, t.underline,
+                 t.commit, t.toggle);
+      return;
+    }
+    // 单个 token 超过可用宽度：按字符测量切块，各块保持同一点击语义。
+    size_t offset = 0;
+    while (offset < t.text.size()) {
+      size_t remaining = t.text.size() - offset;
+      size_t lo = 1, hi = remaining, best = 1;
+      while (lo <= hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        size_t end = offset + mid;
+        if (end < t.text.size() && t.text[end - 1] >= 0xD800 &&
+            t.text[end - 1] <= 0xDBFF && t.text[end] >= 0xDC00 &&
+            t.text[end] <= 0xDFFF)
+          --end;
+        if (end <= offset) {
+          lo = mid + 1;
+          continue;
+        }
+        float cw = 0, ch = 0;
+        if (measure(t.text.substr(offset, end - offset), &cw, &ch) &&
+            cw <= static_cast<float>(usableWidth)) {
+          best = end - offset;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      std::wstring piece = t.text.substr(offset, best);
+      float pw = 0, ph = 0;
+      measure(piece, &pw, &ph);
+      placeChunk(piece, std::max(1, static_cast<int>(std::ceil(pw))),
+                 t.color, t.clickable, t.underline, t.commit, t.toggle);
+      offset += best;
+    }
+  };
+
+  for (size_t r = 0; r < rows.size(); ++r) {
+    x = 0;
+    for (size_t k = 0; k < rows[r].tokens.size(); ++k) {
+      if (k > 0)
+        x += tokenGap;
+      placeToken(rows[r].tokens[k]);
+    }
+    lastBottom = y + lineHeight;
+    if (m_wenquxingExpanded == static_cast<int>(r)) {
+      // 展开全文另起一行，保留换行并高亮命中的候选词。
+      y = lastBottom + lineGap;
+      float fullHeight = 0;
+      if (measureWrapped(rows[r].full, usableWidth, &fullHeight) &&
+          fullHeight > 0) {
+        const int hh = static_cast<int>(std::ceil(fullHeight));
+        CRect rect(textLeft, contentTop + y, textLeft + usableWidth,
+                   contentTop + y + hh);
+        WenquxingDrawItem item;
+        item.rect = rect;
+        item.text = rows[r].full;
+        item.color = textColor;
+        item.clickable = true;
+        item.wrap = true;
+        item.highlightKey = rows[r].key;
+        item.highlightColor = candidateColor;
+        m_wenquxingDrawItems.push_back(std::move(item));
+        WenquxingHit hit;
+        hit.rect = rect;
+        hit.commit = rows[r].full;
+        m_wenquxingHits.push_back(std::move(hit));
+        lastBottom = y + hh;
+      }
+    }
+    y = lastBottom + rowGap;
+  }
+
+  const int contentHeight = pady + lastBottom + pady;
+  int capHeight = 0;
+  if (m_wenquxingExpanded >= 0) {
+    RECT workArea{};
+    HMONITOR mon = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (mon && GetMonitorInfo(mon, &info))
+      workArea = info.rcWork;
+    const int workHeight = workArea.bottom - workArea.top;
+    if (workHeight > 0)
+      capHeight =
+          std::max(1, static_cast<int>(std::floor(workHeight * 0.40)));
+  }
+  int visibleHeight = contentHeight;
+  if (capHeight > 0 && visibleHeight > capHeight)
+    visibleHeight = capHeight;
+  m_wenquxingMaxScroll = std::max(0, contentHeight - visibleHeight);
+  m_wenquxingScroll =
+      std::max(0, std::min(m_wenquxingScroll, m_wenquxingMaxScroll));
+  if (m_wenquxingScroll > 0) {
+    for (auto& item : m_wenquxingDrawItems)
+      item.rect.OffsetRect(0, -m_wenquxingScroll);
+    for (auto& hit : m_wenquxingHits)
+      hit.rect.OffsetRect(0, -m_wenquxingScroll);
+  }
+  if (m_wenquxingMaxScroll > 0) {
+    const int trackTop = areaTop + pady;
+    const int trackBottom = areaTop + visibleHeight - pady;
+    const int trackHeight = std::max(1, trackBottom - trackTop);
+    m_wenquxingScrollbarTrack = CRect(sbLeft, trackTop, sbRight, trackBottom);
+    int thumbHeight = static_cast<int>(std::lround(
+        static_cast<double>(trackHeight) * visibleHeight / contentHeight));
+    thumbHeight = std::max(scrollbarWidth, thumbHeight);
+    thumbHeight = std::min(trackHeight, thumbHeight);
+    const int thumbTop =
+        trackTop + static_cast<int>(std::lround(
+                       static_cast<double>(trackHeight - thumbHeight) *
+                       m_wenquxingScroll / m_wenquxingMaxScroll));
+    m_wenquxingScrollbarThumb =
+        CRect(sbLeft, thumbTop, sbRight, thumbTop + thumbHeight);
+  }
+
+  const int deltaWidth = targetWidth - currentWidth;
+  if (deltaWidth > 0) {
+    m_layout->GetContentSize().cx += deltaWidth;
+    m_layout->GetContentRect().right += deltaWidth;
+  }
+  m_layout->GetContentSize().cy += visibleHeight;
+  m_layout->GetContentRect().bottom += visibleHeight;
+  m_wenquxingArea =
+      CRect(base.left, areaTop, base.left + targetWidth,
+            areaTop + visibleHeight);
+  m_wenquxingDivider = CRect(base.left, areaTop, base.left + targetWidth,
+                             areaTop + dividerHeight);
+  m_wenquxingScrollStep = std::max(1, rowAdvance * 3);
+  m_wenquxingHasArea = true;
+}
+
+// n42：文曲星「，」「。」键（对齐安卓版 WenquxingTips.consumeKeyText 的口径）：
+//   「，」：上屏当前显示的第一条（与 max_rows 无关，按全部命中去重排序）。
+//   「。」：全部命中数 <2 → 不接管（当普通句号交给 Rime）；==2 → 上屏第二条；
+//          >=3 → 循环左移一位（只重绘轮换，不上屏）。
+// 上屏后回到未轮换状态；轮换时收起已展开项并回到顶部。
+bool WeaselPanel::HandleWenquxingPunctuation(wchar_t ch) {
+  if (ch != L',' && ch != L'.')
+    return false;
+  weasel::bamboo::DiagLog(
+      std::wstring(L"wxdiag: key ") + ch + L" total=" +
+      std::to_wstring(m_wenquxingAll.size()) + L" entries=" +
+      std::to_wstring(m_wenquxingEntries.size()) + L" rot=" +
+      std::to_wstring(m_wenquxingRotation) + L" expanded=" +
+      std::to_wstring(m_wenquxingExpanded) + L" hwnd=" +
+      std::to_wstring(m_hWnd ? 1 : 0) + L" visible=" +
+      std::to_wstring((m_hWnd && IsWindowVisible(m_hWnd)) ? 1 : 0) +
+      L" area=" + std::to_wstring(m_wenquxingHasArea ? 1 : 0));
+  // n43：上屏后候选窗会被隐藏/销毁，但面板里还留着上一次文曲星的命中与
+  // 列表（OnDestroy 以前只清了 signature）。没有在显示的文曲星词条区时
+  // 「，」「。」必须原样交回 Rime，不能吃掉标点或上屏过期词条。
+  if (!m_wenquxingHasArea || m_wenquxingEntries.empty())
+    return false;
+  if (!m_glossaryCallback || m_wenquxingAll.empty() ||
+      m_wenquxingEntries.empty())
+    return false;
+  const size_t total = m_wenquxingAll.size();
+  const size_t head = m_wenquxingRotation % total;
+  auto commitAt = [this](size_t index) {
+    const size_t n = m_wenquxingAll.size();
+    if (n == 0)
+      return;
+    const std::wstring word = m_wenquxingAll[index % n].text;
+    weasel::bamboo::DiagLog(L"wxdiag: commit index=" +
+                            std::to_wstring(index % n) + L" n=" +
+                            std::to_wstring(n));
+    m_wenquxingRotation = 0;
+    m_wenquxingExpanded = -1;
+    m_wenquxingScroll = 0;
+    Refresh();
+    if (m_glossaryCallback)
+      m_glossaryCallback(word, m_wenquxingConfig.continuous);
+  };
+  if (ch == L',') {
+    commitAt(head);
+    return true;
+  }
+  if (total < 2)
+    return false;
+  if (total == 2) {
+    commitAt(head + 1);
+    return true;
+  }
+  m_wenquxingRotation = (head + 1) % total;
+  weasel::bamboo::DiagLog(L"wxdiag: rotated to " +
+                          std::to_wstring(m_wenquxingRotation) + L"/" +
+                          std::to_wstring(total));
+  m_wenquxingExpanded = -1;
+  m_wenquxingScroll = 0;
+  Refresh();
+  weasel::bamboo::DiagLog(
+      L"wxdiag: after refresh rot=" + std::to_wstring(m_wenquxingRotation) +
+      L" entries=" + std::to_wstring(m_wenquxingEntries.size()) +
+      L" hwnd=" + std::to_wstring(m_hWnd ? 1 : 0));
+  return true;
+}
+
+void WeaselPanel::_DrawWenquxingText(const wstring& text,
+                                     const CRect& rect,
+                                     uint32_t color,
+                                     bool underline) {
+  if (text.empty() || !m_wenquxingFormat || !m_pD2D ||
+      !m_pD2D->m_pWriteFactory)
+    return;
+  ComPtr<IDWriteTextLayout> layout;
+  HRESULT hr = m_pD2D->m_pWriteFactory->CreateTextLayout(
+      text.c_str(), static_cast<UINT32>(text.size()),
+      m_wenquxingFormat.Get(), static_cast<float>(std::max(1, rect.Width())),
+      static_cast<float>(std::max(1, rect.Height())),
+      reinterpret_cast<IDWriteTextLayout**>(layout.GetAddressOf()));
+  if (FAILED(hr) || !layout)
+    return;
+  m_pD2D->DrawTextLayout(layout, static_cast<float>(rect.left),
+                         static_cast<float>(rect.top), color);
+  if (underline && m_pD2D->dc && m_pD2D->m_pBrush) {
+    const float thickness =
+        std::max(1.0f, m_pD2D->m_dpiScaleLayout * 1.0f);
+    const float uy = static_cast<float>(rect.bottom) - thickness -
+                     m_pD2D->m_dpiScaleLayout * 2.5f;
+    m_pD2D->SetBrushColor(color);
+    m_pD2D->dc->FillRectangle(
+        D2D1::RectF(static_cast<float>(rect.left), uy,
+                    static_cast<float>(rect.right), uy + thickness),
+        m_pD2D->m_pBrush.Get());
+  }
+}
+
+void WeaselPanel::_DrawWenquxingWrapped(const CRect& rect,
+                                        const wstring& text,
+                                        uint32_t color,
+                                        const wstring& highlight,
+                                        uint32_t highlightColor) {
+  if (text.empty() || !m_wenquxingWrapFormat || !m_pD2D ||
+      !m_pD2D->m_pWriteFactory || !m_pD2D->dc)
+    return;
+  ComPtr<IDWriteTextLayout> layout;
+  HRESULT hr = m_pD2D->m_pWriteFactory->CreateTextLayout(
+      text.c_str(), static_cast<UINT32>(text.size()),
+      m_wenquxingWrapFormat.Get(),
+      static_cast<float>(std::max(1, rect.Width())),
+      static_cast<float>(std::max(1, rect.Height())),
+      reinterpret_cast<IDWriteTextLayout**>(layout.GetAddressOf()));
+  if (FAILED(hr) || !layout)
+    return;
+  m_pD2D->DrawTextLayout(layout, static_cast<float>(rect.left),
+                         static_cast<float>(rect.top), color);
+  if (highlight.empty() || highlightColor == 0)
+    return;
+  const float left = static_cast<float>(rect.left);
+  const float top = static_cast<float>(rect.top);
+  size_t pos = 0;
+  while ((pos = text.find(highlight, pos)) != std::wstring::npos) {
+    UINT32 count = 0;
+    layout->HitTestTextRange(static_cast<UINT32>(pos),
+                             static_cast<UINT32>(highlight.size()), 0, 0,
+                             nullptr, 0, &count);
+    if (count > 0) {
+      std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+      UINT32 actual = 0;
+      if (SUCCEEDED(layout->HitTestTextRange(
+              static_cast<UINT32>(pos),
+              static_cast<UINT32>(highlight.size()), 0, 0, metrics.data(),
+              count, &actual))) {
+        for (UINT32 i = 0; i < actual; ++i) {
+          const DWRITE_HIT_TEST_METRICS& m = metrics[i];
+          D2D1_RECT_F clip = D2D1::RectF(
+              left + m.left - 1.0f, top + m.top - 1.0f,
+              left + m.left + m.width + 1.0f,
+              top + m.top + m.height + 1.0f);
+          m_pD2D->dc->PushAxisAlignedClip(
+              clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+          m_pD2D->DrawTextLayout(layout, left, top, highlightColor);
+          m_pD2D->dc->PopAxisAlignedClip();
+        }
+      }
+    }
+    pos += highlight.size();
+  }
+}
+
+void WeaselPanel::_DrawWenquxing() {
+  if (!m_wenquxingHasArea || !m_pD2D || !m_pD2D->dc)
+    return;
+  const uint32_t customBackground =
+      GlossaryBackgroundColor(m_wenquxingConfig.background);
+  if (customBackground) {
+    IsToRoundStruct roundInfo;
+    roundInfo.IsTopLeftNeedToRound = false;
+    roundInfo.IsTopRightNeedToRound = false;
+    _HighlightRect(m_wenquxingArea, 0, 0, customBackground, 0, 0, roundInfo);
+  } else if (COLORNOTTRANSPARENT(m_style.border_color)) {
+    m_pD2D->SetBrushColor(m_style.border_color);
+    m_pD2D->dc->FillRectangle(
+        D2D1::RectF(static_cast<float>(m_wenquxingDivider.left),
+                    static_cast<float>(m_wenquxingDivider.top),
+                    static_cast<float>(m_wenquxingDivider.right),
+                    static_cast<float>(m_wenquxingDivider.bottom)),
+        m_pD2D->m_pBrush.Get());
+  }
+  m_pD2D->dc->PushAxisAlignedClip(
+      D2D1::RectF(static_cast<float>(m_wenquxingArea.left),
+                  static_cast<float>(m_wenquxingArea.top),
+                  static_cast<float>(m_wenquxingArea.right),
+                  static_cast<float>(m_wenquxingArea.bottom)),
+      D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  for (const auto& item : m_wenquxingDrawItems) {
+    if (item.wrap) {
+      _DrawWenquxingWrapped(item.rect, item.text, item.color,
+                            item.highlightKey, item.highlightColor);
+    } else {
+      _DrawWenquxingText(item.text, item.rect, item.color, item.underline);
+    }
+  }
+  if (m_wenquxingMaxScroll > 0 && m_pD2D->m_pBrush) {
+    const uint32_t labelColor = GlossaryColorOr(
+        m_style.label_text_color,
+        GlossaryColorOr(m_style.text_color, 0xff000000));
+    const uint32_t commentColor =
+        GlossaryColorOr(m_style.comment_text_color, labelColor);
+    const uint32_t trackColor = HALF_ALPHA_COLOR(
+        labelColor);
+    if (COLORNOTTRANSPARENT(trackColor)) {
+      m_pD2D->SetBrushColor(trackColor);
+      m_pD2D->dc->FillRectangle(
+          D2D1::RectF(static_cast<float>(m_wenquxingScrollbarTrack.left),
+                      static_cast<float>(m_wenquxingScrollbarTrack.top),
+                      static_cast<float>(m_wenquxingScrollbarTrack.right),
+                      static_cast<float>(m_wenquxingScrollbarTrack.bottom)),
+          m_pD2D->m_pBrush.Get());
+    }
+    m_pD2D->SetBrushColor(commentColor);
+    m_pD2D->dc->FillRectangle(
+        D2D1::RectF(static_cast<float>(m_wenquxingScrollbarThumb.left),
+                    static_cast<float>(m_wenquxingScrollbarThumb.top),
+                    static_cast<float>(m_wenquxingScrollbarThumb.right),
+                    static_cast<float>(m_wenquxingScrollbarThumb.bottom)),
+        m_pD2D->m_pBrush.Get());
+  }
+  m_pD2D->dc->PopAxisAlignedClip();
 }
 
 bool WeaselPanel::_DrawPreedit(const Text& text, bool isPreedit) {
@@ -1047,12 +2495,64 @@ void WeaselPanel::OnDestroy() {
   m_lastWindowHeight = -1;
   m_sticky = false;
   m_dragging = false;
+  m_wenquxingExpanded = -1;
+  m_wenquxingScroll = 0;
+  m_wenquxingMaxScroll = 0;
+  m_wenquxingScrollStep = 0;
+  m_wenquxingSignature.clear();
+  m_wenquxingAll.clear();
+  m_wenquxingEntries.clear();
+  m_wenquxingRotation = 0;
+  m_glossaryExpanded = -1;
+  m_glossaryScroll = 0;
+  m_glossaryMaxScroll = 0;
+  m_glossaryScrollStep = 0;
+  m_glossarySignature.clear();
 }
 
 HRESULT WeaselPanel::OnScroll(UINT uMsg, WPARAM wParam, LPARAM lParam) {
   if (m_preview_mode)
     return 0;
   int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+  // Wheel routing is decided by where the pointer is. When the desktop is
+  // locked the cursor cannot be queried, but WM_MOUSEWHEEL still carries the
+  // pointer's screen position in lParam, so fall back to that.
+  POINT scrollPoint{};
+  if (GetCursorPos(&scrollPoint)) {
+    ScreenToClient(m_hWnd, &scrollPoint);
+  } else {
+    scrollPoint.x = GET_X_LPARAM(lParam);
+    scrollPoint.y = GET_Y_LPARAM(lParam);
+    ScreenToClient(m_hWnd, &scrollPoint);
+  }
+  if (m_glossaryHasArea && m_glossaryExpanded >= 0 &&
+      m_glossaryMaxScroll > 0) {
+    if (m_glossaryArea.PtInRect(CPoint(scrollPoint))) {
+      if (delta != 0) {
+        const int notches = std::max(1, std::abs(delta) / WHEEL_DELTA);
+        const int amount = std::max(1, m_glossaryScrollStep) * notches;
+        const int next = m_glossaryScroll + (delta < 0 ? amount : -amount);
+        m_glossaryScroll =
+            std::max(0, std::min(m_glossaryMaxScroll, next));
+        Refresh();
+      }
+      return 0;
+    }
+  }
+  if (m_wenquxingHasArea && m_wenquxingExpanded >= 0 &&
+      m_wenquxingMaxScroll > 0) {
+    if (m_wenquxingArea.PtInRect(CPoint(scrollPoint))) {
+      if (delta != 0) {
+        const int notches = std::max(1, std::abs(delta) / WHEEL_DELTA);
+        const int amount = std::max(1, m_wenquxingScrollStep) * notches;
+        const int next = m_wenquxingScroll + (delta < 0 ? amount : -amount);
+        m_wenquxingScroll =
+            std::max(0, std::min(m_wenquxingMaxScroll, next));
+        Refresh();
+      }
+      return 0;
+    }
+  }
   if (m_uiCallback && delta != 0) {
     bool scroll_down = delta < 0;
     m_uiCallback(NULL, NULL, NULL, &scroll_down);
@@ -1136,6 +2636,44 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     }
     return 0;
   }
+  CPoint point(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+  std::wstring glossaryCommit;
+  int glossaryToggle = -1;
+  if (_GlossaryHitTest(point, &glossaryCommit, &glossaryToggle)) {
+    m_bar_scale = 1.0f;
+    m_clickTimer = 0;
+    ::KillTimer(m_hWnd, AUTOREV_TIMER);
+    if (glossaryToggle >= 0) {
+      m_glossaryExpanded = (m_glossaryExpanded == glossaryToggle)
+                               ? -1
+                               : glossaryToggle;
+      m_glossaryScroll = 0;
+      Refresh();
+      return 0;
+    }
+    if (m_glossaryCallback && !glossaryCommit.empty())
+      m_glossaryCallback(glossaryCommit, m_glossaryConfig.continuous);
+    return 0;
+  }
+  std::wstring wenquxingCommit;
+  int wenquxingToggle = -1;
+  if (_WenquxingHitTest(point, &wenquxingCommit, &wenquxingToggle)) {
+    m_bar_scale = 1.0f;
+    m_clickTimer = 0;
+    ::KillTimer(m_hWnd, AUTOREV_TIMER);
+    if (wenquxingToggle >= 0) {
+      m_wenquxingExpanded = (m_wenquxingExpanded == wenquxingToggle)
+                                 ? -1
+                                 : wenquxingToggle;
+      m_wenquxingScroll = 0;
+      Refresh();
+      return 0;
+    }
+    if (m_glossaryCallback && !wenquxingCommit.empty()) {
+      m_glossaryCallback(wenquxingCommit, m_wenquxingConfig.continuous);
+      return 0;
+    }
+  }
   if (hide_candidates || m_candidateCount <= 0)
     return 0;
   const int highlighted = (m_ctx.cinfo.highlighted >= 0 &&
@@ -1144,8 +2682,6 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
                               : -1;
   if (highlighted < 0)
     return 0;
-  CPoint point(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-
   ::KillTimer(m_hWnd, AUTOREV_TIMER);
   m_bar_scale = 1.0;
   m_clickTimer = 0;
@@ -1173,13 +2709,24 @@ LRESULT WeaselPanel::OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     SetCapture(m_hWnd);
     return 0;
   }
+  CPoint point(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+  if (m_glossaryHasArea && _GlossaryHitTest(point, nullptr)) {
+    // 词块和普通候选不重叠；这里只吞掉按下，上屏统一在鼠标抬起时做一次。
+    m_bar_scale = 1.0f;
+    m_clickTimer = 0;
+    return 0;
+  }
+  if (m_wenquxingHasArea && _WenquxingHitTest(point, nullptr, nullptr)) {
+    m_bar_scale = 1.0f;
+    m_clickTimer = 0;
+    return 0;
+  }
   if (hide_candidates || m_candidateCount <= 0)
     return 0;
   const int highlighted = (m_ctx.cinfo.highlighted >= 0 &&
                            m_ctx.cinfo.highlighted < m_candidateCount)
                               ? m_ctx.cinfo.highlighted
                               : -1;
-  CPoint point(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
   auto padx = DPI_SCALE(m_style.hilite_padding_x);
   auto pady = DPI_SCALE(m_style.hilite_padding_y);
   // capture

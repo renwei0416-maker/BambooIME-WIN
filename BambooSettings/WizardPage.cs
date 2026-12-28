@@ -22,12 +22,38 @@ namespace BambooIME
         private int _aux;
         private string _selectedProFile = "";
         private bool _redeployOnly;
+        private bool _updateMode;
         private string _lastSummary = "";
         private string _selectedShapeKey = "";
 
         public WizardPage(MainForm form) : base(form)
         {
             _aux = WanxiangCatalog.AuxNone;
+            if (form.WanxiangProUpdateRequested)
+            {
+                form.WanxiangProUpdateRequested = false;
+                OpenProUpdate();
+            }
+            else RebuildBody();
+        }
+
+        /// <summary>从版本提醒进入 Pro 更新；有可信的历史选择时直接到第 4 步，否则从第 1 步重新确认。</summary>
+        private void OpenProUpdate()
+        {
+            WanxiangSelection saved = WanxiangUpdates.LoadSelection();
+            bool valid = saved != null && FindProVariant(saved.VariantFile) != null &&
+                (saved.Aux == WanxiangCatalog.AuxDirect || saved.Aux == WanxiangCatalog.AuxIndirect);
+            ResetAll();
+            _updateMode = true;
+            if (valid)
+            {
+                _input = WizardInput.Pinyin;
+                _shuangpin = saved.Shuangpin;
+                _scheme = saved.Scheme ?? "";
+                _aux = saved.Aux;
+                _selectedProFile = saved.VariantFile;
+                _step = 4;
+            }
             RebuildBody();
         }
 
@@ -59,6 +85,7 @@ namespace BambooIME
             _aux = WanxiangCatalog.AuxNone;
             _selectedProFile = "";
             _redeployOnly = false;
+            _updateMode = false;
             _lastSummary = "";
             _selectedShapeKey = "";
             RebuildBody();
@@ -589,6 +616,7 @@ namespace BambooIME
         // ───────────────────────── 第 4 步：辅助码版本（万象 Pro） ─────────────────────────
         private string ProNextText()
         {
+            if (_updateMode) return "下载并更新所选包";
             if (_redeployOnly) return "开始重新部署";
             return WizardProFlow.InstalledProSchemaId() != null ? "下载并覆盖所选包" : "下载并安装所选包";
         }
@@ -603,9 +631,10 @@ namespace BambooIME
         private void BuildPro()
         {
             List<WanxiangVariant> variants = WanxiangCatalog.ProVariants();
-            CardPanel card = NewCard(124 + variants.Count * 64 + 18);
+            CardPanel card = NewCard(124 + variants.Count * 72 + 18);
             AddLabel(card, "第 4 步 · 选择辅助码版本", 13f, true, P.Text, 24, 20);
-            AddWrap(card, "直接或间接辅助码需要万象 Pro 版方案包。以下为 " + WanxiangCatalog.Tag + " 的 " + variants.Count +
+            AddWrap(card, (_updateMode ? "正在更新万象 Pro。请确认辅助码包；" : "") +
+                "直接或间接辅助码需要万象 Pro 版方案包。以下为 " + WanxiangCatalog.Tag + " 的 " + variants.Count +
                 " 个 Pro 辅助码包，点选一个后点击底部按钮。", 9.5f, false, P.Muted, 24, 58, 600);
             AddLabel(card, "当前选择：编码 " + EncodingLabel() + "　·　辅助码 " + AuxName(_aux), 10f, true, P.Text, 24, 98);
 
@@ -614,7 +643,7 @@ namespace BambooIME
             for (int i = 0; i < variants.Count; i++)
             {
                 WanxiangVariant v = variants[i];
-                Panel row = new Panel { BackColor = P.SurfaceAlt, Location = new Point(24, 132 + i * 64), Size = new Size(560, 56) };
+                Panel row = new Panel { BackColor = P.SurfaceAlt, Location = new Point(24, 132 + i * 72), Size = new Size(560, 64) };
                 card.Controls.Add(row);
                 RadioButton rb = new RadioButton
                 {
@@ -636,7 +665,8 @@ namespace BambooIME
                     _selectedProFile = fileName;
                     SelectOnly(radios, rb);
                 };
-                AddLabel(row, v.Note + "　·　" + DataStore.FormatBytes(v.Bytes) + "　·　" + v.File, 8.5f, false, P.Muted, 36, 32);
+                AddLabel(row, v.Note + "　·　" + v.File, 8.5f, false, P.Muted, 36, 30);
+                AddLabel(row, "来源大小：" + WanxiangCatalog.SourceSizes(v), 8.5f, false, P.Muted, 36, 45);
                 rows.Add(row);
             }
             card.Resize += delegate
@@ -678,6 +708,15 @@ namespace BambooIME
             }
             if (WizardProFlow.InstalledProSchemaId() != null)
             {
+                if (_updateMode)
+                {
+                    DialogResult confirm = MessageBox.Show(Form,
+                        "将从 " + WanxiangCatalog.SourceSizes(v) + " 的实际来源核对下载 v" + WanxiangCatalog.Tag.TrimStart('v') + " 的「" + v.Title + "」，替换 wanxiang-pro 的内置方案文件。\r\n\r\n" +
+                        "写入前会停止竹韵 WeaselServer 与 BambooVoice、完整备份并校验整个 wanxiang-pro、清空 build；随后写入新版、恢复服务并重新部署。用户词库与已有自定义配置会保留。\r\n\r\n是否继续？",
+                        "更新万象 Pro", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (confirm == DialogResult.Yes) RunProFlow(v, true);
+                    return;
+                }
                 ProOverwriteChoice choice = ProOverwriteDialog.Ask(Form, P);
                 if (choice == ProOverwriteChoice.Continue)
                 {

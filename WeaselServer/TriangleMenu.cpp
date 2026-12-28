@@ -26,25 +26,29 @@ const wchar_t kMenuClass[] = L"BambooIMETriangleMenu";
 int MeasureMenuTextWidth(const std::wstring& text, float scale) {
   if (text.empty())
     return 0;
-  HDC dc = GetDC(nullptr);
-  if (!dc)
+  using namespace Gdiplus;
+  FontFamily yahei(L"Microsoft YaHei UI");
+  FontFamily segoe(L"Segoe UI");
+  FontFamily* family = &segoe;
+  if (yahei.GetLastStatus() == Ok)
+    family = &yahei;
+  // 与 Draw 相同的字体、字号和排版参数：GDI+ 的实测宽度才是
+  // DrawString 真正需要的宽度（GDI 的 GetTextExtentPoint32 偏小）。
+  Font font(family, 14.0f * scale, FontStyleRegular, UnitPixel);
+  StringFormat format;
+  format.SetAlignment(StringAlignmentNear);
+  format.SetLineAlignment(StringAlignmentCenter);
+  format.SetFormatFlags(StringFormatFlagsNoWrap);
+  format.SetTrimming(StringTrimmingEllipsisCharacter);
+  Bitmap probe(1, 1, PixelFormat32bppPARGB);
+  Graphics graphics(&probe);
+  RectF layout(0.0f, 0.0f, 10000.0f, 100.0f);
+  RectF bounds(0.0f, 0.0f, 0.0f, 0.0f);
+  graphics.MeasureString(text.c_str(), static_cast<INT>(text.size()), &font,
+                         layout, &format, &bounds);
+  if (bounds.Width <= 0.0f)
     return static_cast<int>(text.size() * 14.0f * scale);
-  const int pixel_height =
-      (std::max)(8, static_cast<int>(std::lround(14.0f * scale)));
-  HFONT font = CreateFontW(-pixel_height, 0, 0, 0, FW_NORMAL, FALSE, FALSE,
-                           FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                           DEFAULT_PITCH | FF_DONTCARE,
-                           L"Microsoft YaHei UI");
-  HGDIOBJ old = font ? SelectObject(dc, font) : nullptr;
-  SIZE size = {0, 0};
-  GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
-  if (old)
-    SelectObject(dc, old);
-  if (font)
-    DeleteObject(font);
-  ReleaseDC(nullptr, dc);
-  return size.cx;
+  return static_cast<int>(std::ceil(bounds.Width));
 }
 
 void PumpMessages() {
@@ -169,6 +173,59 @@ void DrawMenuIcon(Gdiplus::Graphics& graphics,
                            1.5f * unit);
       break;
     }
+    case TriangleMenu::MenuIcon::Glossary: {
+      // A small globe: outer circle, meridian ellipse and the equator.
+      graphics.DrawEllipse(&pen, X(1.6f), Y(1.6f), 12.8f * unit,
+                           12.8f * unit);
+      graphics.DrawEllipse(&pen, X(5.6f), Y(1.6f), 4.8f * unit,
+                           12.8f * unit);
+      graphics.DrawLine(&pen, P(1.6f, 8.0f), P(14.4f, 8.0f));
+      break;
+    }
+    case TriangleMenu::MenuIcon::Wenquxing: {
+      // 摊开的书：左右书页轮廓与中缝。
+      const PointF left_page[] = {
+          P(1.6f, 3.4f), P(7.6f, 4.6f), P(7.6f, 14.1f), P(1.6f, 12.9f)};
+      const PointF right_page[] = {
+          P(8.4f, 4.6f), P(14.4f, 3.4f), P(14.4f, 12.9f), P(8.4f, 14.1f)};
+      graphics.DrawPolygon(&pen, left_page, 4);
+      graphics.DrawPolygon(&pen, right_page, 4);
+      graphics.DrawLine(&pen, P(7.6f, 4.6f), P(7.6f, 14.1f));
+      graphics.DrawLine(&pen, P(8.4f, 4.6f), P(8.4f, 14.1f));
+      break;
+    }
+    case TriangleMenu::MenuIcon::Phrase: {
+      // 短语卡片：圆角卡片、两行文字，右上角带一个加号。
+      GraphicsPath card;
+      bamboo_popup::AddRoundRect(
+          card, RectF(X(1.8f), Y(4.6f), 10.0f * unit, 9.4f * unit),
+          1.8f * unit);
+      graphics.DrawPath(&pen, &card);
+      graphics.DrawLine(&pen, P(4.2f, 8.2f), P(9.6f, 8.2f));
+      graphics.DrawLine(&pen, P(4.2f, 11.2f), P(8.2f, 11.2f));
+      graphics.DrawLine(&pen, P(11.6f, 2.2f), P(15.0f, 2.2f));
+      graphics.DrawLine(&pen, P(13.3f, 0.5f), P(13.3f, 3.9f));
+      break;
+    }
+    case TriangleMenu::MenuIcon::Practice: {
+      // 键盘：两排按键加底部空格条。
+      const float key = 3.3f * unit;
+      const float gap = 1.35f * unit;
+      const float origin_x = (16.0f * unit - key * 3.0f - gap * 2.0f) / 2.0f;
+      for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 3; ++column) {
+          FillMenuRoundRect(
+              graphics,
+              RectF(box.X + origin_x + column * (key + gap),
+                    box.Y + 2.4f * unit + row * (key + gap), key, key),
+              0.8f * unit, color);
+        }
+      }
+      FillMenuRoundRect(
+          graphics, RectF(X(4.6f), Y(12.1f), 6.8f * unit, 1.7f * unit),
+          0.8f * unit, color);
+      break;
+    }
     case TriangleMenu::MenuIcon::None:
     default:
       graphics.FillEllipse(&brush, X(6.0f), Y(6.0f), 4.0f * unit,
@@ -199,6 +256,18 @@ void TriangleMenu::RegisterItem(Item item) {
     }
   }
   m_items.push_back(std::move(item));
+}
+
+void TriangleMenu::SetItemLabel(const std::wstring& id,
+                                const std::wstring& label) {
+  if (label.empty())
+    return;
+  for (auto& item : m_items) {
+    if (item.id == id) {
+      item.label = label;
+      return;
+    }
+  }
 }
 
 void TriangleMenu::UnregisterItem(const std::wstring& id) {
@@ -669,6 +738,7 @@ int TriangleMenu::RunSelfTest() {
   TriangleMenu menu(ui);
   int panel_calls = 0;
   int other_calls = 0;
+  int glossary_calls = 0;
 
   TriangleMenu::Item panel_item;
   panel_item.id = L"symbol_panel";
@@ -699,13 +769,31 @@ int TriangleMenu::RunSelfTest() {
   capture_item.invoke = [&other_calls]() { ++other_calls; };
   menu.RegisterItem(capture_item);
 
-  check(menu.ItemCount() == 4 && menu.m_items[0].icon ==
+  TriangleMenu::Item glossary_item;
+  glossary_item.id = L"glossary";
+  glossary_item.label = L"外语学习（已开启）";
+  glossary_item.icon = TriangleMenu::MenuIcon::Glossary;
+  glossary_item.invoke = [&glossary_calls]() { ++glossary_calls; };
+  menu.RegisterItem(glossary_item);
+
+  int wenquxing_calls = 0;
+  TriangleMenu::Item wenquxing_item;
+  wenquxing_item.id = L"wenquxing";
+  wenquxing_item.label = L"文曲星（已开启）";
+  wenquxing_item.icon = TriangleMenu::MenuIcon::Wenquxing;
+  wenquxing_item.invoke = [&wenquxing_calls]() { ++wenquxing_calls; };
+  menu.RegisterItem(wenquxing_item);
+
+  check(menu.ItemCount() == 6 && menu.m_items[0].icon ==
                                      TriangleMenu::MenuIcon::Symbols &&
             menu.m_items[1].icon ==
                 TriangleMenu::MenuIcon::Handwriting &&
             menu.m_items[2].icon == TriangleMenu::MenuIcon::Clipboard &&
-            menu.m_items[3].icon == TriangleMenu::MenuIcon::Screenshot,
+            menu.m_items[3].icon == TriangleMenu::MenuIcon::Screenshot &&
+            menu.m_items[4].icon == TriangleMenu::MenuIcon::Glossary,
         "all menu items carry their matching icon");
+  check(menu.m_items[5].icon == TriangleMenu::MenuIcon::Wenquxing,
+        "wenquxing item carries its book icon");
   check(menu.Create(nullptr) != FALSE, "triangle menu window created");
 
   const RECT anchor = {1000, 900, 1040, 936};
@@ -713,11 +801,27 @@ int TriangleMenu::RunSelfTest() {
   PumpMessages();
   check(IsWindowVisible(menu.GetHwnd()) != FALSE,
         "menu becomes visible above the anchor");
-  check(menu.m_width == static_cast<int>(std::lround(112.0f * menu.m_scale)),
-        "menu width is reduced by one third (168 -> 112 px)");
+  const int minimum_width =
+      static_cast<int>(std::lround(112.0f * menu.m_scale));
+  const int width_chrome =
+      static_cast<int>(std::lround(4.0f * menu.m_scale)) * 2 +
+      static_cast<int>(std::lround(10.0f * menu.m_scale)) * 2 +
+      (std::max)(1, static_cast<int>(std::lround(16.0f * menu.m_scale))) +
+      static_cast<int>(std::lround(8.0f * menu.m_scale));
+  int widest_label = 0;
+  for (const auto& item : menu.m_items)
+    widest_label = (std::max)(
+        widest_label, MeasureMenuTextWidth(item.label, menu.m_scale));
+  check(menu.m_width ==
+            (std::max)(minimum_width, widest_label + width_chrome),
+        "menu width follows the widest label");
+  check(menu.m_width > minimum_width &&
+            widest_label + width_chrome > minimum_width,
+        "long label widens the menu beyond the minimum width");
   check(menu.m_height ==
-            static_cast<int>(std::lround(6.0f * menu.m_scale)) * 2 + 4 *
-                static_cast<int>(std::lround(40.0f * menu.m_scale)),
+            static_cast<int>(std::lround(6.0f * menu.m_scale)) * 2 +
+                static_cast<int>(menu.m_items.size()) *
+                    static_cast<int>(std::lround(40.0f * menu.m_scale)),
         "menu height follows the item count");
 
   RECT window_rect = {0};
@@ -826,11 +930,31 @@ int TriangleMenu::RunSelfTest() {
   SendMessageW(menu.GetHwnd(), WM_TRIANGLE_DISMISS, 0, 0);
   check(!menu.IsVisible(), "dismiss message hides the menu");
 
+  // The glossary item switches its label between the on and off states.
+  menu.SetItemLabel(L"glossary", L"外语学习（关）");
+  check(menu.m_items[4].label == L"外语学习（关）",
+        "item label can be updated for state changes");
+  menu.SetItemLabel(L"wenquxing", L"文曲星（关）");
+  check(menu.m_items[5].label == L"文曲星（关）",
+        "wenquxing label can be updated for state changes");
+  menu.ShowAt(anchor);
+  PumpMessages();
+  widest_label = 0;
+  for (const auto& item : menu.m_items)
+    widest_label = (std::max)(
+        widest_label, MeasureMenuTextWidth(item.label, menu.m_scale));
+  check(menu.m_width ==
+            (std::max)(minimum_width, widest_label + width_chrome),
+        "menu width re-measures after a label change");
+  menu.Hide();
+
   // An empty registry must never show an empty popup.
   menu.UnregisterItem(L"symbol_panel");
   menu.UnregisterItem(L"other_tool");
   menu.UnregisterItem(L"disabled_tool");
   menu.UnregisterItem(L"screenshot");
+  menu.UnregisterItem(L"glossary");
+  menu.UnregisterItem(L"wenquxing");
   check(menu.ItemCount() == 0, "items can be unregistered");
   menu.ShowAt(anchor);
   PumpMessages();

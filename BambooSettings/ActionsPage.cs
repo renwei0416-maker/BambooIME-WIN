@@ -152,6 +152,17 @@ namespace BambooIME
                 Form.ShowError("搜索地址无效", "搜索地址需以 http:// 或 https:// 开头；留空则使用默认的百度搜索。");
                 return;
             }
+            char[] shortcutSeparators = new char[] { ' ', '\t', '\r', '\n' };
+            foreach (string piece in (_txtShortcuts.Text ?? "").Split(shortcutSeparators, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = piece.IndexOf('=');
+                if (eq <= 0 || eq + 1 >= piece.Length) continue;
+                if (ExtConfig.IsGlossaryReservedTrigger(piece.Substring(0, eq)))
+                {
+                    Form.ShowError("快捷动作无效", "wy; 与 mj; 为保留的开关快捷码（外语学习 / 文曲星），不能配置为快捷动作。");
+                    return;
+                }
+            }
             try
             {
                 _config.ActionsEnabled = _chkEnabled.Checked;

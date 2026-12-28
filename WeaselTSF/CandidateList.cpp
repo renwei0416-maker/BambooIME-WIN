@@ -11,6 +11,10 @@ using namespace weasel;
 CCandidateList::CCandidateList(com_ptr<WeaselTSF> pTextService)
     : _ui(make_unique<UI>()), _tsf(pTextService), _pbShow(TRUE) {
   _cRef = 1;
+  _ui->glossaryCallback() = [this](const std::wstring& word, bool continuous) {
+    if (_tsf)
+      _tsf->_CommitGlossaryWord(word, continuous);
+  };
 }
 
 CCandidateList::~CCandidateList() {}

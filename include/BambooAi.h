@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "BambooTriggerText.h"
+
 namespace weasel {
 namespace bamboo {
 
@@ -116,6 +118,7 @@ inline bool AiIsValidModeId(const std::wstring& id) {
 
 inline bool AiIsValidTriggerCode(const std::wstring& code) {
   if (code.size() < 2 || code.size() > 24) return false;
+    if (IsReservedToggleTrigger(code)) return false;
   return AiIsAsciiText(code);
 }
 

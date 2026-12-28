@@ -60,8 +60,11 @@ namespace BambooIME
         }
 
         public bool MirrorEnabled = true;
-        public static readonly string[] MirrorPrefixes = new string[] { "https://ghfast.top/", "https://gh-proxy.com/" };
+        public static readonly string[] MirrorPrefixes = new string[] { "https://gh-proxy.com/", "https://ghfast.top/" };
         private readonly Dictionary<string, string> refCache = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly object sourceLock = new object();
+        private string preferredSource;
+        private readonly HashSet<string> failedSources = new HashSet<string>(StringComparer.Ordinal);
 
         public static string ApiBase(string host)
         {
@@ -300,6 +303,41 @@ namespace BambooIME
             return result;
         }
 
+        /// <summary>下载源键：空串表示原始地址，其它值为镜像前缀。</summary>
+        private static string SourceKey(string candidate, string plain)
+        {
+            if (candidate.Length > plain.Length && candidate.EndsWith(plain, StringComparison.Ordinal))
+                return candidate.Substring(0, candidate.Length - plain.Length);
+            return "";
+        }
+
+        private static string SourceUrl(string source, string plain)
+        {
+            return source.Length == 0 ? plain : source + plain;
+        }
+
+        private void SelectSource(string source)
+        {
+            lock (sourceLock)
+            {
+                preferredSource = source;
+                failedSources.Remove(source);
+            }
+        }
+
+        private void DropSource(string source)
+        {
+            lock (sourceLock)
+            {
+                failedSources.Add(source);
+                if (preferredSource == source) preferredSource = null;
+            }
+        }
+
+        /// <summary>
+        /// 返回本次下载要尝试的地址。开启镜像时先按镜像顺序给出候选，第一个成功者被记为首选源，
+        /// 同一实例后续下载只尝试该源；失败的源被记为不可用并不再尝试，原始地址始终是最后兜底。
+        /// </summary>
         public List<string> CandidateUrls(string url, bool mirror)
         {
             List<string> list = new List<string>();
@@ -307,9 +345,23 @@ namespace BambooIME
             if (plain.Length == 0) return list;
             if (mirror)
             {
-                foreach (string prefix in MirrorPrefixes)
+                string preferred;
+                HashSet<string> failed;
+                lock (sourceLock)
                 {
-                    string candidate = prefix.Trim() + plain;
+                    preferred = preferredSource;
+                    failed = new HashSet<string>(failedSources, StringComparer.Ordinal);
+                }
+                if (preferred != null && !failed.Contains(preferred))
+                {
+                    list.Add(SourceUrl(preferred, plain));
+                    return list;
+                }
+                foreach (string raw in MirrorPrefixes)
+                {
+                    string source = (raw ?? "").Trim();
+                    if (source.Length == 0 || source == preferred || failed.Contains(source)) continue;
+                    string candidate = source + plain;
                     if (candidate != plain && !list.Contains(candidate)) list.Add(candidate);
                 }
             }
@@ -317,24 +369,38 @@ namespace BambooIME
             return list;
         }
 
-        /// <summary>下载文件；GitHub 且开启镜像时先试镜像再回退原始地址。失败为 0 字节残留清理。</summary>
+        /// <summary>
+        /// 下载文件。GitHub 且开启镜像时先试镜像再回退原始地址；成功的源在本次实例内固定为首选，
+        /// 失败的源在本次实例内不再尝试；失败的下载不留下 0 字节残留。
+        /// </summary>
         public void Download(string url, string destPath, string host, bool useMirror, Action<long, long> progress)
         {
             bool mirror = useMirror && MirrorEnabled && string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) && url.StartsWith("http", StringComparison.OrdinalIgnoreCase);
-            List<string> candidates = CandidateUrls(url, mirror);
+            string plain = (url ?? "").Trim();
             List<string> errors = new List<string>();
-            foreach (string candidate in candidates)
+            List<string> tried = new List<string>();
+            while (true)
             {
+                string candidate = null;
+                foreach (string next in CandidateUrls(url, mirror))
+                    if (!tried.Contains(next)) { candidate = next; break; }
+                if (candidate == null) break;
+                tried.Add(candidate);
                 string error;
                 if (SchemeNet.DownloadDirect(candidate, destPath, 25000, 60000, progress, out error))
                 {
+                    if (mirror) SelectSource(SourceKey(candidate, plain));
                     DataStore.Log("scheme download OK " + candidate);
                     return;
                 }
                 errors.Add(candidate + " → " + error);
                 DataStore.Log("scheme download FAIL " + candidate + " : " + error);
                 try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                string failedSource = SourceKey(candidate, plain);
+                // 镜像返回 404 视为该镜像不可用并继续降级；只有原始地址 404 才直接终止。
+                if (mirror && failedSource.Length > 0) { DropSource(failedSource); continue; }
                 if (error != null && error.Contains("404")) break;
+                if (mirror) DropSource(failedSource);
             }
             throw new SchemeClientException("下载失败：\r\n" + string.Join("\r\n", errors.ToArray()));
         }

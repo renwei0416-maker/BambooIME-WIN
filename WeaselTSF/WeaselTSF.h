@@ -112,7 +112,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* Composition */
   void _StartComposition(com_ptr<ITfContext> pContext,
-                         BOOL fCUASWorkaroundEnabled);
+                         BOOL fCUASWorkaroundEnabled,
+                         bool glossaryRestart = false);
   void _EndComposition(com_ptr<ITfContext> pContext,
                        BOOL clear,
                        BOOL endUI = TRUE);
@@ -154,6 +155,10 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   bool _BambooClientNotice(unsigned notice) {
     return m_client.BambooNotice(notice);
   }
+  // 候选窗词条区（外语学习 / 文曲星）点击上屏的文字：只记回退账本，不计语音统计。
+  bool _BambooClientGlossaryRecord(const std::wstring& text) {
+    return m_client.BambooRecord(text, WEASEL_IPC_BAMBOO_RECORD_GLOSSARY);
+  }
 
   /* BambooIME 扩展功能（n16b AI 助手） */
   // n16h：TSF 只负责采集剪贴板/光标前文本并回传给服务端；AI 结果由 WeaselServer
@@ -194,6 +199,10 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                         size_t* const hov,
                         bool* const next,
                         bool* const scroll_next);
+  // 外语学习：面板词条点击后的文本提交（不经过候选序号或键盘注入）。
+  void _CommitGlossaryWord(const std::wstring& word, bool continuous);
+  // 外语学习：连续取词重建组合的编辑会话结束后，提交等待中的下一次点击。
+  void _OnGlossaryCompositionReady();
 
  private:
   /* ui callback functions private */
@@ -223,7 +232,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _ShowLanguageBar(BOOL show);
   void _EnableLanguageBar(BOOL enable);
 
-  BOOL _InsertText(com_ptr<ITfContext> pContext, const std::wstring& ext);
+  BOOL _InsertText(com_ptr<ITfContext> pContext,
+                   const std::wstring& ext,
+                   bool record_glossary = false);
 
   void _DeleteCandidateList();
 
@@ -280,6 +291,12 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   TfGuidAtom _gaDisplayAttributeInput;
   BOOL _async_edit = false;
   BOOL _committed = false;
+  // 外语学习（n37）：连续取词时"写入→结束旧组合→新建空组合"是一串异步编辑
+  // 会话。在这串会话完成前再次点击，文字会被写进已结束的旧组合范围，因此用
+  // 这个标志把点击串行化，并只保留最近一次等待中的点击。
+  bool _glossaryChainPending = false;
+  std::wstring _glossaryPendingWord;
+  bool _glossaryPendingContinuous = true;
   BOOL _isToOpenClose = false;
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;

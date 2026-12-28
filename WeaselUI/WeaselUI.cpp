@@ -127,6 +127,9 @@ bool UI::Create(HWND parent, bool preview_mode) {
 bool UI::GetIsReposition() {
   return pimpl_ && pimpl_->panel.GetIsReposition();
 }
+bool UI::HandleWenquxingPunctuation(wchar_t ch) {
+  return pimpl_ && pimpl_->panel.HandleWenquxingPunctuation(ch);
+}
 
 HWND UI::hwnd() {
   if (pimpl_ && pimpl_->panel.IsWindow())

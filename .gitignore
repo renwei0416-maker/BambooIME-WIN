@@ -29,8 +29,9 @@ compile_commands.json
 /output/data/opencc/
 /output/data/*.yaml
 /output/archives
-# BambooIME build outputs copied from bamboo/ (canonical sources are bamboo/seed and bamboo/voice/runtime)
+# BambooIME build outputs copied from bamboo/ (canonical sources are bamboo/seed, bamboo/practice and bamboo/voice/runtime)
 /output/seed/
+/output/bamboo/
 /output/BambooPreview.dll
 /output/onnxruntime.dll
 /output/onnxruntime_providers_shared.dll

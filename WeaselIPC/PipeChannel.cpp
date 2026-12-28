@@ -115,7 +115,8 @@ void PipeChannelBase::_FinalizePipe(HANDLE& p) {
   p = INVALID_HANDLE_VALUE;
 }
 
-void PipeChannelBase::_Receive(HANDLE pipe, LPVOID msg, size_t rec_len) {
+void PipeChannelBase::_Receive(HANDLE pipe, LPVOID msg, size_t rec_len,
+                               size_t body_offset) {
   DWORD lread;
   BOOL success = ::ReadFile(pipe, msg, rec_len, &lread, NULL);
   if (!success) {
@@ -123,7 +124,17 @@ void PipeChannelBase::_Receive(HANDLE pipe, LPVOID msg, size_t rec_len) {
 
     auto ctx = _GetContext();
     memset(ctx->buffer.get(), 0, buff_size);
-    success = ::ReadFile(pipe, ctx->buffer.get(), buff_size, &lread, NULL);
+    // n45：正文落到接收方约定的正文起点（模板的 _ResSize），与
+    // ReceiveBuffer() 一致。此前一律写到 buffer[0]，服务端（_ResSize =
+    // sizeof(PipeMessage) = 12 字节）的 ReceiveBuffer() 却从 buffer+12 取，
+    // 于是请求正文开头 6 个 UTF-16 单元被跳过（文曲星词条记账少 6 个字符
+    // 的根因）。命名管道是 PIPE_TYPE_MESSAGE，ERROR_MORE_DATA 后的第二次
+    // ReadFile 读到的是同一条消息的剩余部分，从传入的缓冲区起点开始写。
+    if (body_offset > buff_size)
+      body_offset = buff_size;
+    const DWORD want = static_cast<DWORD>(buff_size - body_offset);
+    success = ::ReadFile(pipe, ctx->buffer.get() + body_offset, want, &lread,
+                         NULL);
     if (!success) {
       _ThrowLastError;
     }

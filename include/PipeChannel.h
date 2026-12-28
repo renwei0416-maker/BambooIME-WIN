@@ -37,7 +37,10 @@ class PipeChannelBase {
   HANDLE _TryConnect();
   size_t _WritePipe(HANDLE p, size_t s, char* b);
   void _FinalizePipe(HANDLE& p);
-  void _Receive(HANDLE pipe, LPVOID msg, size_t rec_len);
+  /* Receive the header into msg; a remaining message body (ERROR_MORE_DATA)
+     is read into buffer + body_offset, which must be the receiver's _ResSize
+     so that ReceiveBuffer() points at it (n45). */
+  void _Receive(HANDLE pipe, LPVOID msg, size_t rec_len, size_t body_offset = 0);
   /* Try to get a connection from client */
   HANDLE _ConnectServerPipe(std::wstring& pn);
   inline bool _Invalid(HANDLE p) const { return p == INVALID_HANDLE_VALUE; }
@@ -168,9 +171,10 @@ class PipeChannel : public PipeChannelBase {
       return false;
     }
 
-    // Use whole buffer to receive data in client
-    return handler((LPWSTR)_GetContext()->buffer.get(),
-                   (UINT)(buff_size * sizeof(char) / sizeof(wchar_t)));
+    // _ReceiveResponse writes the body after the response header. Give the
+    // handler that body start and the remaining capacity, not buffer[0].
+    return handler((LPWSTR)ReceiveBuffer(),
+                   (UINT)_ReceiveBufferSizeW());
   }
 
  protected:
@@ -203,7 +207,7 @@ class PipeChannel : public PipeChannelBase {
   _TyRes _ReceiveResponse() {
     HANDLE* phandle = _GetPipeHandle();
     _TyRes result;
-    _Receive(*phandle, &result, sizeof(result));
+    _Receive(*phandle, &result, sizeof(result), _ResSize);
     return result;
   }
 

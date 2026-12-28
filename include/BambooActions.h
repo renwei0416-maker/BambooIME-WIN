@@ -102,6 +102,7 @@ inline std::wstring ActionLower(std::wstring s) {
 // 合法触发码：2..24 个可打印 ASCII 字符（不能含 '='，否则没法写 trigger=action）。
 // 全角/中文标点先归一化为对应的英文按键字符（如 "aa，" → "aa,"），再校验。
 inline bool IsValidActionTrigger(const std::wstring& raw) {
+    if (IsReservedToggleTrigger(raw)) return false;
   const std::wstring trigger = NormalizeTriggerText(raw);
   if (trigger.size() < 2 || trigger.size() > 24) return false;
   for (size_t i = 0; i < trigger.size(); ++i) {

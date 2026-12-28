@@ -506,6 +506,7 @@
     <ClCompile Include="ClipboardStore.cpp" />
     <ClCompile Include="ClipboardImageCodec.cpp" />
     <ClCompile Include="ClipboardPanel.cpp" />
+    <ClCompile Include="PracticePanel.cpp" />
     <ClCompile Include="ClipboardSearchHost.cpp" />
     <ClCompile Include="ScreenshotCapture.cpp" />
     <ClCompile Include="ScreenshotOverlay.cpp" />
@@ -530,6 +531,7 @@
     <ClInclude Include="ClipboardStore.h" />
     <ClInclude Include="ClipboardImageCodec.h" />
     <ClInclude Include="ClipboardPanel.h" />
+    <ClInclude Include="PracticePanel.h" />
     <ClInclude Include="ClipboardSearchHost.h" />
     <ClInclude Include="ScreenshotCapture.h" />
     <ClInclude Include="ScreenshotOverlay.h" />

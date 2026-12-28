@@ -5,6 +5,7 @@
 #include <BambooRevert.h>
 #include <BambooBase64.h>
 #include <BambooMessages.h>
+#include <BambooPhrase.h>
 #include <map>
 #include <string>
 #include <mutex>
@@ -101,7 +102,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   // BambooIME（n16a）: 回退回执 / 提示文案 / 外部上屏记录。
   virtual void BambooRevertResult(int deleted, WeaselSessionId ipc_id);
   virtual void BambooNotice(DWORD notice, WeaselSessionId ipc_id);
-  virtual void BambooRecord(LPWSTR buffer);
+  virtual void BambooRecord(LPWSTR buffer, DWORD kind);
   // BambooIME（n16b）: 光标前文本回填 / TSF 轮询 AI 结果。
   virtual void BambooAiText(LPWSTR buffer, WeaselSessionId ipc_id);
   virtual DWORD BambooAiPoll(WeaselSessionId ipc_id, std::wstring* text);
@@ -138,6 +139,22 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void _BambooNoticeText(const std::wstring& text);
   bool _TryBambooAiKey(RimeSessionId session_id,
                        const weasel::KeyEvent& keyEvent);
+  // BambooIME（n38）: 外语学习快捷码 wy;（切换并持久化 glossary.enabled）与
+  // 退出码 tc;（同时退出已开启的 AI 模式与外语学习）。
+  bool _TryBambooGlossaryKey(RimeSessionId session_id,
+                             const weasel::KeyEvent& keyEvent);
+  // BambooIME（n50）: 自定义短语。候选装饰只在响应给 TSF 前完成，原 Rime
+  // 候选仍保留；输入上屏由服务器拦截按键，不依赖当前方案或 Lua。
+  void _ResetBambooPhrase();
+  bool _ApplyBambooPhraseCandidates(RimeContext& ctx,
+                                    bool is_composing,
+                                    weasel::CandidateInfo& cinfo,
+                                    RimeSessionId session_id);
+  bool _TryBambooPhraseKey(RimeSessionId session_id,
+                           const weasel::KeyEvent& keyEvent,
+                           WeaselSessionId ipc_id);
+  bool _SelectBambooCandidate(size_t display_index,
+                              RimeSessionId session_id);
   bool _BambooAiDispatch(RimeSessionId session_id, bool from_clipboard);
   void _BambooAiSend(RimeSessionId session_id,
                      const weasel::bamboo::AiMode& mode,
@@ -218,6 +235,23 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   // 因为注入线程完成/失败后要把它复位为 Idle。
   // BambooIME（n16g）: 快捷动作「已启用但没有任何有效条目」只记一次诊断日志。
   bool m_bamboo_actions_empty_warned = false;
+
+  struct BambooPhraseState {
+    bool active = false;
+    std::wstring code;
+    std::vector<weasel::bamboo::PhraseHit> hits;
+    size_t injected = 0;
+    size_t native = 0;
+    // Original Rime candidate indexes still displayed after duplicate removal.
+    std::vector<size_t> native_indices;
+    int display_highlight = 0;
+    int last_native_highlight = -1;
+    std::wstring signature;
+    bool pending_commit = false;
+    std::wstring pending_text;
+  };
+  weasel::bamboo::PhraseStore m_bamboo_phrase_store;
+  BambooPhraseState m_bamboo_phrase;
 
   // BambooIME（n16b）: AI 助手（armed 模式、状态机、后台 HTTP 结果）。
   std::wstring m_bamboo_ai_armed;

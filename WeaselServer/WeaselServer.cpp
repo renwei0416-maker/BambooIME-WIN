@@ -18,6 +18,7 @@
 #include "SymbolPanel.h"
 #include "HandwritingPanel.h"
 #include "ClipboardPanel.h"
+#include "PracticePanel.h"
 #include "ClipboardSearchHost.h"
 #include "BambooIpcSelfTest.h"
 #include "ScreenshotOverlay.h"
@@ -115,6 +116,16 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     _Module.Term();
     ::CoUninitialize();
     return bamboo_clipboard_result;
+  }
+
+  // n51: typing practice panel self-test / snapshots, isolated from the
+  // running server, Rime and the real user profile.
+  const int bamboo_practice_result =
+      weasel::RunBambooPracticePanelCommand(lpstrCmdLine);
+  if (bamboo_practice_result >= 0) {
+    _Module.Term();
+    ::CoUninitialize();
+    return bamboo_practice_result;
   }
 
   // n21: screenshot overlay self-test / preview, likewise isolated.

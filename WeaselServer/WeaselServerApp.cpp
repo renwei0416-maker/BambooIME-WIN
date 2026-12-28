@@ -11,6 +11,7 @@ WeaselServerApp::WeaselServerApp()
       symbol_panel(m_ui),
       handwriting_panel(m_ui),
       clipboard_panel(m_ui),
+      practice_panel(m_ui),
       screenshot_overlay(m_server.GetHWnd()) {
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
@@ -42,12 +43,39 @@ WeaselServerApp::WeaselServerApp()
   clipboard_item.icon = weasel::TriangleMenu::MenuIcon::Clipboard;
   clipboard_item.invoke = [this]() { ShowClipboardPanel(); };
   triangle_menu.RegisterItem(std::move(clipboard_item));
+  weasel::TriangleMenu::Item phrase_item;
+  phrase_item.id = L"phrase";
+  phrase_item.label = L"添加短语";
+  phrase_item.icon = weasel::TriangleMenu::MenuIcon::Phrase;
+  phrase_item.invoke = []() {
+    WeaselServerApp::execute(WeaselServerApp::install_dir() / L"BambooSettings.exe",
+                             L"/page 24");
+  };
+  triangle_menu.RegisterItem(std::move(phrase_item));
+  weasel::TriangleMenu::Item practice_item;
+  practice_item.id = L"practice";
+  practice_item.label = L"打字练习";
+  practice_item.icon = weasel::TriangleMenu::MenuIcon::Practice;
+  practice_item.invoke = [this]() { ShowPracticePanel(); };
+  triangle_menu.RegisterItem(std::move(practice_item));
   weasel::TriangleMenu::Item screenshot_item;
   screenshot_item.id = L"screenshot";
   screenshot_item.label = L"截图";
   screenshot_item.icon = weasel::TriangleMenu::MenuIcon::Screenshot;
   screenshot_item.invoke = [this]() { ShowScreenshot(); };
   triangle_menu.RegisterItem(std::move(screenshot_item));
+  weasel::TriangleMenu::Item glossary_item;
+  glossary_item.id = L"glossary";
+  glossary_item.label = L"外语学习（关）";
+  glossary_item.icon = weasel::TriangleMenu::MenuIcon::Glossary;
+  glossary_item.invoke = [this]() { ToggleGlossary(); };
+  triangle_menu.RegisterItem(std::move(glossary_item));
+  weasel::TriangleMenu::Item wenquxing_item;
+  wenquxing_item.id = L"wenquxing";
+  wenquxing_item.label = L"文曲星（关）";
+  wenquxing_item.icon = weasel::TriangleMenu::MenuIcon::Wenquxing;
+  wenquxing_item.invoke = [this]() { ToggleWenquxing(); };
+  triangle_menu.RegisterItem(std::move(wenquxing_item));
   SetupMenuHandlers();
 }
 
@@ -93,6 +121,8 @@ int WeaselServerApp::Run() {
     LOG(ERROR) << "failed to create handwriting panel";
   if (!clipboard_panel.Create(m_server.GetHWnd()))
     LOG(ERROR) << "failed to create clipboard panel";
+  if (!practice_panel.Create(m_server.GetHWnd(), install_dir().wstring()))
+    LOG(ERROR) << "failed to create practice panel";
   if (!screenshot_overlay.Create())
     LOG(ERROR) << "failed to create screenshot overlay";
   screenshot_overlay.SetBeforeCapture([this]() {
@@ -144,6 +174,7 @@ int WeaselServerApp::Run() {
   weasel::bamboo::stats::StopStatsServer();
   screenshot_overlay.Destroy();
   clipboard_panel.Destroy();
+  practice_panel.Destroy();
   handwriting_panel.Destroy();
   symbol_panel.Destroy();
   triangle_menu.Destroy();
@@ -157,6 +188,11 @@ int WeaselServerApp::Run() {
 }
 
 void WeaselServerApp::OnTriangleClicked() {
+  if (practice_panel.IsVisible()) {
+    practice_panel.Hide();
+    triangle_menu.Hide();
+    return;
+  }
   if (clipboard_panel.IsVisible()) {
     clipboard_panel.Hide();
     triangle_menu.Hide();
@@ -176,6 +212,7 @@ void WeaselServerApp::OnTriangleClicked() {
     triangle_menu.Hide();
     return;
   }
+  RefreshTriangleLabels();
   RECT anchor = {0, 0, 0, 0};
   if (!status_bar.GetButtonScreenRect(L"symbols", anchor)) {
     LOG(WARNING) << "symbols button is not visible on the status bar";
@@ -188,6 +225,7 @@ void WeaselServerApp::ShowSymbolPanel() {
   triangle_menu.Hide();
   handwriting_panel.Hide();
   clipboard_panel.Hide();
+  practice_panel.Hide();
   if (symbol_panel.IsVisible()) {
     symbol_panel.Hide();
     return;
@@ -204,6 +242,7 @@ void WeaselServerApp::ShowHandwritingPanel() {
   triangle_menu.Hide();
   symbol_panel.Hide();
   clipboard_panel.Hide();
+  practice_panel.Hide();
   if (handwriting_panel.IsVisible()) {
     handwriting_panel.Hide();
     return;
@@ -220,6 +259,7 @@ void WeaselServerApp::ShowClipboardPanel() {
   triangle_menu.Hide();
   symbol_panel.Hide();
   handwriting_panel.Hide();
+  practice_panel.Hide();
   if (clipboard_panel.IsVisible()) {
     clipboard_panel.Hide();
     return;
@@ -232,6 +272,18 @@ void WeaselServerApp::ShowClipboardPanel() {
   clipboard_panel.ShowAt(anchor);
 }
 
+void WeaselServerApp::ShowPracticePanel() {
+  triangle_menu.Hide();
+  symbol_panel.Hide();
+  handwriting_panel.Hide();
+  clipboard_panel.Hide();
+  if (practice_panel.IsVisible()) {
+    practice_panel.Hide();
+    return;
+  }
+  practice_panel.ShowAt();
+}
+
 void WeaselServerApp::ShowScreenshot() {
   if (screenshot_overlay.IsVisible())
     return;
@@ -239,11 +291,60 @@ void WeaselServerApp::ShowScreenshot() {
   symbol_panel.Hide();
   handwriting_panel.Hide();
   clipboard_panel.Hide();
+  practice_panel.Hide();
   std::wstring error;
   if (!screenshot_overlay.StartAfter(120, &error)) {
     status_bar.SetCaptureSuppressed(false);
     if (!error.empty())
       m_notice.Show(error);
+  }
+}
+
+void WeaselServerApp::RefreshTriangleLabels() {
+  weasel::bamboo::ExtConfigStore store;
+  const weasel::bamboo::ExtConfig& config = store.Get();
+  triangle_menu.SetItemLabel(
+      L"glossary", config.glossary.enabled ? L"外语学习（开）" : L"外语学习（关）");
+  triangle_menu.SetItemLabel(
+      L"wenquxing",
+      config.wenquxing.enabled ? L"文曲星（开）" : L"文曲星（关）");
+}
+
+void WeaselServerApp::ToggleGlossary() {
+  weasel::bamboo::ExtConfigStore store;
+  const weasel::bamboo::ExtConfig& config = store.Get();
+  const bool enabled = config.glossary.enabled;
+  const bool wenquxingEnabled = config.wenquxing.enabled;
+  const bool next = !enabled;
+  bool saved = weasel::bamboo::WriteGlossaryEnabled(next);
+  if (saved && next && wenquxingEnabled)
+    saved = weasel::bamboo::WriteWenquxingEnabled(false);
+  if (saved) {
+    m_notice.Show(weasel::bamboo::NoticeText(
+        next ? weasel::bamboo::kNoticeGlossaryOn
+             : weasel::bamboo::kNoticeGlossaryOff));
+  } else {
+    m_notice.Show(weasel::bamboo::NoticeText(
+        weasel::bamboo::kNoticeGlossarySaveFailed));
+  }
+}
+
+void WeaselServerApp::ToggleWenquxing() {
+  weasel::bamboo::ExtConfigStore store;
+  const weasel::bamboo::ExtConfig& config = store.Get();
+  const bool enabled = config.wenquxing.enabled;
+  const bool glossaryEnabled = config.glossary.enabled;
+  const bool next = !enabled;
+  bool saved = weasel::bamboo::WriteWenquxingEnabled(next);
+  if (saved && next && glossaryEnabled)
+    saved = weasel::bamboo::WriteGlossaryEnabled(false);
+  if (saved) {
+    m_notice.Show(weasel::bamboo::NoticeText(
+        next ? weasel::bamboo::kNoticeWenquxingOn
+             : weasel::bamboo::kNoticeWenquxingOff));
+  } else {
+    m_notice.Show(weasel::bamboo::NoticeText(
+        weasel::bamboo::kNoticeWenquxingSaveFailed));
   }
 }
 

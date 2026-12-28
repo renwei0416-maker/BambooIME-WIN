@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 
 namespace BambooIME
 {
@@ -27,15 +29,15 @@ namespace BambooIME
         public Action StartServer;
         public Func<ToolResult> Deploy;
         public Func<string, ToolResult> SwitchProfile;
-        public Func<string, string, Action<long, long>, string> Download;
+        public Func<WanxiangVariant, string, Action<long, long>, string> Download;
         public Func<string, string, Action<long, long>, string> ExtractZip;
         public Action<string> Status;
         public Action<long, long> Progress;
 
         public WizardProFlow()
         {
-            IsServerRunning = RimeBridge.IsServerRunning;
-            StopServer = RimeBridge.StopServer;
+            IsServerRunning = delegate { return RimeBridge.IsServerRunning() || RimeBridge.IsVoiceRunning(); };
+            StopServer = RimeBridge.StopInputServices;
             StartServer = RimeBridge.StartServer;
             Deploy = RimeBridge.Deploy;
             SwitchProfile = delegate(string profileId) { return RimeBridge.SwitchProfile(profileId); };
@@ -43,10 +45,10 @@ namespace BambooIME
             ExtractZip = DefaultExtract;
         }
 
-        private static string DefaultDownload(string fileName, string destPath, Action<long, long> onProgress)
+        private static string DefaultDownload(WanxiangVariant variant, string destPath, Action<long, long> onProgress)
         {
             string error;
-            if (WanxiangCatalog.Download(fileName, destPath, onProgress, out error)) return null;
+            if (WanxiangCatalog.Download(variant, destPath, onProgress, out error)) return null;
             return error ?? "下载失败";
         }
 
@@ -103,25 +105,31 @@ namespace BambooIME
             tempDir = null;
             Directory.CreateDirectory(WanxiangCatalog.DefaultCacheDir);
             zipPath = Path.Combine(WanxiangCatalog.DefaultCacheDir, variant.File);
-            long existing = File.Exists(zipPath) ? new FileInfo(zipPath).Length : -1;
-            if (existing != variant.Bytes)
+            WanxiangAsset cached = WanxiangCatalog.FindMatchingAsset(zipPath, variant);
+            if (cached == null)
             {
                 if (File.Exists(zipPath)) File.Delete(zipPath);
                 outcome.Stage = "下载方案包";
                 SetStatus("正在下载 " + variant.Title + " …");
-                string downloadError = Download(variant.File, zipPath, ReportProgress);
+                string downloadError = Download(variant, zipPath, ReportProgress);
                 if (downloadError != null)
                 {
                     outcome.Error = "下载失败：" + downloadError;
                     return outcome.Error;
                 }
-                long actual = File.Exists(zipPath) ? new FileInfo(zipPath).Length : -1;
-                if (actual != variant.Bytes)
+                WanxiangAsset matched = WanxiangCatalog.FindMatchingAsset(zipPath, variant);
+                if (matched == null)
                 {
+                    string mismatch = WanxiangCatalog.MismatchDetails(zipPath, variant);
                     try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
-                    outcome.Error = "下载的压缩包大小与目录记录不一致（期望 " + variant.Bytes + " 字节，实际 " + actual + " 字节），已删除。";
+                    outcome.Error = "下载的压缩包未通过 GitHub / CNB 来源校验（" + mismatch + "），已删除。";
                     return outcome.Error;
                 }
+                DataStore.Log("wanxiang verified " + matched.Host + " " + variant.File + " sha256=" + matched.Sha256);
+            }
+            else
+            {
+                DataStore.Log("wanxiang cache hit " + cached.Host + " " + variant.File + " sha256=" + cached.Sha256);
             }
 
             outcome.Stage = "解压方案包";
@@ -178,7 +186,7 @@ namespace BambooIME
                     StopServer();
                     if (IsServerRunning())
                     {
-                        outcome.Error = "无法停止输入法服务（WeaselServer 仍在运行），已中止；方案包未改动。请稍后重试。";
+                        outcome.Error = "无法停止输入法服务（竹韵 WeaselServer 或 BambooVoice 仍在运行），已中止；方案包未改动。请稍后重试。";
                         return outcome;
                     }
                     serviceStopped = true;
@@ -263,6 +271,7 @@ namespace BambooIME
 
                 outcome.Stage = "完成";
                 outcome.Ok = true;
+                WanxiangUpdates.SaveSelection(WanxiangUpdates.ReadProVersion(target), variant, shuangpin, scheme, aux);
                 return outcome;
             }
             catch (Exception ex)
@@ -332,42 +341,93 @@ namespace BambooIME
             }
         }
 
-        /// <summary>把整个方案包目录（含 build 与 custom）复制到 .bamboo\backups 下的新目录，返回备份路径。</summary>
-        public static string BackupDirectory(string sourceDir)
+        /// <summary>把整个方案包目录（含 build 与 custom）复制到 .bamboo\backups 下的新目录，并校验每个文件，返回备份路径。</summary>
+        public static string BackupDirectory(string sourceDir, string prefix = "wanxiang-pro")
         {
             if (!Directory.Exists(sourceDir)) throw new DirectoryNotFoundException("方案包目录不存在：" + sourceDir);
+            if (string.IsNullOrWhiteSpace(prefix)) prefix = "wanxiang-pro";
             Directory.CreateDirectory(DataStore.BackupsDir);
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
-            string dest = Path.Combine(DataStore.BackupsDir, "wanxiang-pro-" + stamp);
+            string dest = Path.Combine(DataStore.BackupsDir, prefix + "-" + stamp);
             int suffix = 2;
             while (Directory.Exists(dest) || File.Exists(dest))
-                dest = Path.Combine(DataStore.BackupsDir, "wanxiang-pro-" + stamp + "-" + suffix++);
+                dest = Path.Combine(DataStore.BackupsDir, prefix + "-" + stamp + "-" + suffix++);
             try
             {
                 CopyTree(sourceDir, dest);
+                SortedDictionary<string, string> sourcePrint = Fingerprint(sourceDir);
+                SortedDictionary<string, string> backupPrint = Fingerprint(dest);
+                if (!SameFingerprint(sourcePrint, backupPrint))
+                    throw new IOException("备份后的文件清单、大小或 SHA-256 与源目录不一致。");
             }
             catch
             {
                 try { if (Directory.Exists(dest)) Directory.Delete(dest, true); } catch { }
                 throw;
             }
-            DataStore.Log("wizard backup " + sourceDir + " -> " + dest);
+            DataStore.Log("wizard backup verified " + sourceDir + " -> " + dest);
             return dest;
         }
 
-        private static void CopyTree(string sourceDir, string destDir)
+        internal static void CopyTree(string sourceDir, string destDir)
         {
             DirectoryInfo source = new DirectoryInfo(sourceDir);
             Directory.CreateDirectory(destDir);
             foreach (FileInfo file in source.GetFiles())
             {
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("备份目录含重解析点，无法保证完整复制：" + file.FullName);
                 file.CopyTo(Path.Combine(destDir, file.Name), true);
             }
             foreach (DirectoryInfo child in source.GetDirectories())
             {
-                if ((child.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("备份目录含重解析点，无法保证完整复制：" + child.FullName);
                 CopyTree(child.FullName, Path.Combine(destDir, child.Name));
             }
+        }
+
+        /// <summary>递归记录目录、文件名、长度和 SHA-256；目录被服务占用或正在变化时校验会失败。</summary>
+        internal static SortedDictionary<string, string> Fingerprint(string root)
+        {
+            SortedDictionary<string, string> map = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string full = Path.GetFullPath(root).TrimEnd('\\', '/');
+            CollectFingerprint(new DirectoryInfo(full), full, "", map);
+            return map;
+        }
+
+        private static void CollectFingerprint(DirectoryInfo dir, string root, string relative, SortedDictionary<string, string> map)
+        {
+            foreach (FileInfo file in dir.GetFiles())
+            {
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("目录含重解析点，无法保证完整复制：" + file.FullName);
+                string rel = string.IsNullOrEmpty(relative) ? file.Name : Path.Combine(relative, file.Name);
+                using (FileStream stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    map["F:" + rel] = file.Length + ":" + BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+                }
+            }
+            foreach (DirectoryInfo child in dir.GetDirectories())
+            {
+                if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("目录含重解析点，无法保证完整复制：" + child.FullName);
+                string rel = string.IsNullOrEmpty(relative) ? child.Name : Path.Combine(relative, child.Name);
+                map["D:" + rel] = "";
+                CollectFingerprint(child, root, rel, map);
+            }
+        }
+
+        internal static bool SameFingerprint(SortedDictionary<string, string> left, SortedDictionary<string, string> right)
+        {
+            if (left == null || right == null || left.Count != right.Count) return false;
+            foreach (KeyValuePair<string, string> pair in left)
+            {
+                string value;
+                if (!right.TryGetValue(pair.Key, out value) || !string.Equals(pair.Value, value, StringComparison.Ordinal)) return false;
+            }
+            return true;
         }
 
         /// <summary>删除目录下的全部文件与子目录，保留目录本身；只读文件属性在删除前清除。</summary>

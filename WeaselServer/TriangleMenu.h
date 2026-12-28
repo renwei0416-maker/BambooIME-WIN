@@ -32,6 +32,10 @@ class TriangleMenu {
     Handwriting,
     Clipboard,
     Screenshot,
+    Glossary,
+    Wenquxing,
+    Phrase,
+    Practice,
   };
 
   struct Item {
@@ -56,6 +60,7 @@ class TriangleMenu {
 
   void RegisterItem(Item item);
   void UnregisterItem(const std::wstring& id);
+  void SetItemLabel(const std::wstring& id, const std::wstring& label);
   size_t ItemCount() const { return m_items.size(); }
   // Invokes the item named `id` (also used by the self-test).  Returns false
   // when the item does not exist or is disabled.

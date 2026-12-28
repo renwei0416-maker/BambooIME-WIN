@@ -141,12 +141,12 @@ namespace BambooIME
             }
             else if (_overwrite)
             {
-                description = "将下载「" + variant.Title + "」（" + DataStore.FormatBytes(variant.Bytes) + "）并覆盖到 wanxiang-pro。\r\n" +
+                description = "将下载「" + variant.Title + "」（" + WanxiangCatalog.SourceSizes(variant) + "；按实际来源核对大小与 SHA-256）并覆盖到 wanxiang-pro。\r\n" +
                               "写入前会停止输入法服务并确认退出，再备份整个 wanxiang-pro、清空 build 编译缓存；随后写入方案包、启动服务、写入配置并重新部署。";
             }
             else
             {
-                description = "将下载「" + variant.Title + "」（" + DataStore.FormatBytes(variant.Bytes) + "）并写入 wanxiang-pro。\r\n" +
+                description = "将下载「" + variant.Title + "」（" + WanxiangCatalog.SourceSizes(variant) + "；按实际来源核对大小与 SHA-256）并写入 wanxiang-pro。\r\n" +
                               "此分支不停止输入法服务、不清空 build；写入完成后写入配置、设为当前方案包并重新部署。";
             }
             Label desc = new Label

@@ -82,29 +82,78 @@ namespace BambooIME
             return result;
         }
 
-        public static bool IsServerRunning()
+        /// <summary>只返回可执行文件位于当前安装目录的同名进程，绝不把 Rime 自带服务当作竹韵服务。</summary>
+        private static List<Process> OwnedProcesses(string name)
         {
+            List<Process> owned = new List<Process>();
             try
             {
-                Process[] processes = Process.GetProcessesByName("WeaselServer");
-                bool running = processes.Length > 0;
-                foreach (Process p in processes) p.Dispose();
-                return running;
+                string expected = Path.GetFullPath(Path.Combine(DataStore.InstallDir, name + ".exe"));
+                foreach (Process p in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        string actual = Path.GetFullPath(p.MainModule.FileName);
+                        if (string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) owned.Add(p);
+                        else p.Dispose();
+                    }
+                    catch { try { p.Dispose(); } catch { } }
+                }
             }
-            catch { return false; }
+            catch { }
+            return owned;
         }
 
-        private static void WaitForServerExit(int maxMs)
+        private static bool AnyOwned(List<Process> owned)
+        {
+            bool any = false;
+            foreach (Process p in owned)
+            {
+                try { if (!p.HasExited) any = true; } catch { }
+            }
+            return any;
+        }
+
+        private static void DisposeProcesses(List<Process> owned)
+        {
+            foreach (Process p in owned) { try { p.Dispose(); } catch { } }
+        }
+
+        public static bool IsServerRunning()
+        {
+            List<Process> owned = OwnedProcesses("WeaselServer");
+            bool running = AnyOwned(owned);
+            DisposeProcesses(owned);
+            return running;
+        }
+
+        public static bool IsVoiceRunning()
+        {
+            List<Process> owned = OwnedProcesses("BambooVoice");
+            bool running = AnyOwned(owned);
+            DisposeProcesses(owned);
+            return running;
+        }
+
+        private static void WaitForOwnedExit(string name, int maxMs)
         {
             int waited = 0;
-            while (IsServerRunning() && waited < maxMs) { Thread.Sleep(150); waited += 150; }
-            if (!IsServerRunning()) return;
+            List<Process> owned = null;
+            while (true)
+            {
+                owned = OwnedProcesses(name);
+                if (!AnyOwned(owned)) { DisposeProcesses(owned); return; }
+                if (waited >= maxMs) break;
+                DisposeProcesses(owned);
+                Thread.Sleep(150);
+                waited += 150;
+            }
             try
             {
-                foreach (Process p in Process.GetProcessesByName("WeaselServer"))
+                foreach (Process p in owned)
                 {
                     try { p.Kill(); p.WaitForExit(2000); } catch { }
-                    p.Dispose();
+                    try { p.Dispose(); } catch { }
                 }
             }
             catch { }
@@ -112,8 +161,29 @@ namespace BambooIME
 
         public static ToolResult StopServer()
         {
+            if (!IsServerRunning()) return new ToolResult { Ok = true };
             ToolResult result = RunTool("WeaselServer.exe", "/q", 8000);
-            WaitForServerExit(5000);
+            WaitForOwnedExit("WeaselServer", 5000);
+            if (IsServerRunning()) result.Ok = false;
+            if (!result.Ok && string.IsNullOrEmpty(result.Error)) result.Error = "无法确认竹韵 WeaselServer 已退出。";
+            return result;
+        }
+
+        /// <summary>停止当前安装目录的输入法服务与语音辅助，正常等待退出，超时才只结束同路径的进程。</summary>
+        public static ToolResult StopInputServices()
+        {
+            ToolResult result = StopServer();
+            WaitForOwnedExit("BambooVoice", 4000);
+            if (IsVoiceRunning())
+            {
+                RunTool("BambooVoice.exe", "/quit", 8000);
+                WaitForOwnedExit("BambooVoice", 4000);
+            }
+            if (IsServerRunning() || IsVoiceRunning())
+            {
+                result.Ok = false;
+                result.Error = (result.Error + " 无法确认竹韵 WeaselServer 与 BambooVoice 均已退出。").Trim();
+            }
             return result;
         }
 

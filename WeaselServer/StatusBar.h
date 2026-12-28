@@ -12,14 +12,22 @@
 
 namespace weasel {
 
-// Vector icons the status bar can paint in addition to text labels. Both are
-// drawn in code so they stay crisp at every DPI without depending on an icon
-// font being installed.
+// Glyphs the status bar can paint.  Gear, Microphone and Triangle are built
+// from primitives; the rest are outlines lifted from the Android build's
+// bundled icon font (see StatusBarGlyphs.h) and filled as vectors, so they
+// stay crisp at every DPI without an installed icon font.
 enum class StatusBarIcon {
   None,
   Gear,
   Microphone,
   Triangle,
+  Ideogram,      // 文 - Chinese input
+  LatinLetters,  // ab - English input
+  LetterA,       // A  - Caps Lock is on
+  MoonHalf,      // half moon  - half-width
+  MoonFull,      // full moon  - full-width
+  PunctChinese,  // ring + comma   - Chinese punctuation
+  PunctAscii,    // comma + dot    - English punctuation
 };
 
 // A small, register-driven input status bar in the spirit of the KawaiiBar
@@ -40,6 +48,9 @@ struct StatusBarButton {
   // Optional; a missing predicate means always visible.
   std::function<bool(const Status&)> visible;
   std::function<void()> click;
+  // Optional; picks the icon from the current status (中/英/A, 半/全, 。，/,.).
+  // When set it overrides the fixed icon and the text label is not painted.
+  std::function<StatusBarIcon(const Status&)> icon_for;
   StatusBarIcon icon;
   int width;  // logical pixels at 96 DPI
 };

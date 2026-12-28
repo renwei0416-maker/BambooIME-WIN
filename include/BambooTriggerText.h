@@ -99,5 +99,60 @@ inline std::wstring NormalizeTriggerText(const std::wstring& text) {
   return out;
 }
 
+// 外语学习开关的保留快捷码（n38）。设置中心、内置 AI 模式、快捷动作与输入回退
+// 都不得占用这个码；它由服务端直接处理，与设置页「启用外语学习」是同一个开关。
+inline const wchar_t* const kGlossaryToggleCode = L"wy;";
+// 文曲星开关的保留快捷码（n39）。规则同上。
+inline const wchar_t* const kWenquxingToggleCode = L"mj;";
+
+// raw 经标点归一化、ASCII 小写后是否正好是保留快捷码。
+inline bool IsGlossaryReservedTrigger(const std::wstring& raw) {
+  const std::wstring text = NormalizeTriggerText(raw);
+  if (text.size() != 3) return false;
+  wchar_t a = text[0];
+  wchar_t b = text[1];
+  if (a >= L'A' && a <= L'Z') a = static_cast<wchar_t>(a - L'A' + L'a');
+  if (b >= L'A' && b <= L'Z') b = static_cast<wchar_t>(b - L'A' + L'a');
+  return a == L'w' && b == L'y' && text[2] == L';';
+}
+
+inline bool IsWenquxingReservedTrigger(const std::wstring& raw) {
+  const std::wstring text = NormalizeTriggerText(raw);
+  if (text.size() != 3) return false;
+  wchar_t a = text[0];
+  wchar_t b = text[1];
+  if (a >= L'A' && a <= L'Z') a = static_cast<wchar_t>(a - L'A' + L'a');
+  if (b >= L'A' && b <= L'Z') b = static_cast<wchar_t>(b - L'A' + L'a');
+  return a == L'm' && b == L'j' && text[2] == L';';
+}
+
+// 任一保留快捷码：设置中心、AI 模式、快捷动作与输入回退都不得占用。
+inline bool IsReservedToggleTrigger(const std::wstring& raw) {
+  return IsGlossaryReservedTrigger(raw) || IsWenquxingReservedTrigger(raw);
+}
+
+// 拼写过程中已输入的 raw 加上本次按键 typed 是否命中保留快捷码（大小写不敏感）。
+inline bool MatchesGlossaryToggleCode(const std::wstring& raw, wchar_t typed) {
+  std::wstring lower = NormalizeTriggerText(raw);
+  for (size_t i = 0; i < lower.size(); ++i)
+    if (lower[i] >= L'A' && lower[i] <= L'Z')
+      lower[i] = static_cast<wchar_t>(lower[i] - L'A' + L'a');
+  wchar_t t = AsciiPunctuationForTrigger(typed);
+  if (t >= L'A' && t <= L'Z') t = static_cast<wchar_t>(t - L'A' + L'a');
+  if (t != L';') return false;
+  return lower == L"wy";
+}
+
+inline bool MatchesWenquxingToggleCode(const std::wstring& raw, wchar_t typed) {
+  std::wstring lower = NormalizeTriggerText(raw);
+  for (size_t i = 0; i < lower.size(); ++i)
+    if (lower[i] >= L'A' && lower[i] <= L'Z')
+      lower[i] = static_cast<wchar_t>(lower[i] - L'A' + L'a');
+  wchar_t t = AsciiPunctuationForTrigger(typed);
+  if (t >= L'A' && t <= L'Z') t = static_cast<wchar_t>(t - L'A' + L'a');
+  if (t != L';') return false;
+  return lower == L"mj";
+}
+
 }  // namespace bamboo
 }  // namespace weasel

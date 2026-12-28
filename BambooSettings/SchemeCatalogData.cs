@@ -91,7 +91,7 @@ namespace BambooIME
       ""schemaList"": [""wubi86_jidian"", ""wubi86_jidian_pinyin"", ""wubi86_jidian_trad"", ""wubi86_jidian_trad_pinyin"", ""numbers""],
       ""release"": ""auto"",
       ""estSize"": 4,
-      ""note"": ""极点五笔 86，体积极小（约 3.4 MB），仓库根没有 default.yaml，安装时会自动生成""
+      ""note"": ""极点五笔 86，体积极小（约 3.4 MB），仓库根没有 default.yaml，安装后需自行补充，可用「方案检测修复」生成""
     },
     {
       ""id"": ""rime-cangjie"",

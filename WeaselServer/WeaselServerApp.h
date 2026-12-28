@@ -16,6 +16,7 @@
 #include "SymbolPanel.h"
 #include "HandwritingPanel.h"
 #include "ClipboardPanel.h"
+#include "PracticePanel.h"
 #include "BambooNotice.h"
 #include "ScreenshotOverlay.h"
 
@@ -66,7 +67,11 @@ class WeaselServerApp {
   void ShowSymbolPanel();
   void ShowHandwritingPanel();
   void ShowClipboardPanel();
+  void ShowPracticePanel();
   void ShowScreenshot();
+  void RefreshTriangleLabels();
+  void ToggleGlossary();
+  void ToggleWenquxing();
   void StartVoiceHelper();
   void StopVoiceHelper();
   void ToggleVoice();
@@ -80,6 +85,7 @@ class WeaselServerApp {
   weasel::SymbolPanel symbol_panel;
   weasel::HandwritingPanel handwriting_panel;
   weasel::ClipboardPanel clipboard_panel;
+  weasel::PracticePanel practice_panel;
   bamboo::ScreenshotOverlay screenshot_overlay;
   bool m_voice_started = false;
   BambooNotice m_notice;

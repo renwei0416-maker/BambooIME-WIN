@@ -32,6 +32,7 @@ namespace BambooIME
         public static ExtConfig Load()
         {
             ExtConfig config = new ExtConfig();
+            bool loaded = false;
             try
             {
                 string path = ConfigPath;
@@ -40,13 +41,121 @@ namespace BambooIME
                     string text = File.ReadAllText(path, Encoding.UTF8);
                     if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
                     config.Parse(text);
+                    loaded = true;
                 }
             }
             catch
             {
                 // 损坏或暂时读不到的文件按默认值处理，和缺省文件一致。
             }
+            bool cleaned = loaded && config.RemoveReservedGlossaryTriggers();
+            if (loaded && config.EnforceWenquxingExclusion()) cleaned = true;
+            if (loaded && cleaned)
+            {
+                try { config.Save(); }
+                catch
+                {
+                    // 只读或暂时写不了文件时保持内存里的清理结果，下次保存时再落盘。
+                }
+            }
             return config;
+        }
+
+        /// <summary>
+        /// 清理旧配置里占用了保留开关快捷码 wy; 或 mj; 的触发码：退出码/剪贴板码删键回到默认，
+        /// AI 模式的触发码按规范化后的模式表重写，快捷动作与输入回退直接删掉占用保留码的项。
+        /// 返回是否改动了配置。
+        /// </summary>
+        private bool RemoveReservedGlossaryTriggers()
+        {
+            bool changed = false;
+
+            string exitCode = Get("ai.exit_code");
+            if (exitCode != null && IsGlossaryReservedTrigger(exitCode))
+            {
+                RemoveKeys("ai.exit_code");
+                changed = true;
+            }
+            string clipCode = Get("ai.clip_code");
+            if (clipCode != null && IsGlossaryReservedTrigger(clipCode))
+            {
+                RemoveKeys("ai.clip_code");
+                changed = true;
+            }
+
+            bool reservedModeCode = false;
+            foreach (string key in _order)
+            {
+                if (!key.StartsWith("ai.mode.", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!key.EndsWith(".code", StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsGlossaryReservedTrigger(Get(key) ?? "")) { reservedModeCode = true; break; }
+            }
+            if (reservedModeCode)
+            {
+                // 规范化会把占用的触发码回退到同 id 默认码或 id 前缀码；再整表写回，旧 wy; 不再留在文件里。
+                List<AiModeConfig> modes = AiModes;
+                AiModes = modes;
+                changed = true;
+            }
+
+            string shortcuts = Get("actions.shortcuts");
+            if (shortcuts != null)
+            {
+                List<string> kept = new List<string>();
+                bool removed = false;
+                char[] separators = new char[] { ' ', '\t', '\r', '\n' };
+                foreach (string piece in shortcuts.Split(separators, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = piece.IndexOf('=');
+                    if (eq > 0 && eq + 1 < piece.Length &&
+                        IsGlossaryReservedTrigger(piece.Substring(0, eq)))
+                    {
+                        removed = true;
+                        continue;
+                    }
+                    kept.Add(piece);
+                }
+                if (removed)
+                {
+                    Set("actions.shortcuts", string.Join(" ", kept.ToArray()));
+                    changed = true;
+                }
+            }
+
+            string revert = Get("revert.triggers");
+            if (revert != null)
+            {
+                List<string> kept = new List<string>();
+                bool removed = false;
+                foreach (string piece in revert.Split('|'))
+                {
+                    string trigger = piece.Trim();
+                    if (trigger.Length == 0) continue;
+                    if (IsGlossaryReservedTrigger(trigger)) { removed = true; continue; }
+                    kept.Add(trigger);
+                }
+                if (removed)
+                {
+                    if (kept.Count == 0) RemoveKeys("revert.triggers");
+                    else Set("revert.triggers", string.Join("|", kept.ToArray()));
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// 文曲星与外语学习互斥：配置里两者同时开启时保留文曲星，把外语学习写回关闭。
+        /// 与 C++ 的 ExtConfig::Sanitize 保持一致（文曲星优先）。返回是否改动了配置。
+        /// </summary>
+        private bool EnforceWenquxingExclusion()
+        {
+            if (ParseBool(Get("wenquxing.enabled"), false) && ParseBool(Get("glossary.enabled"), false))
+            {
+                Set("glossary.enabled", "0");
+                return true;
+            }
+            return false;
         }
 
         public void Save()
@@ -54,6 +163,7 @@ namespace BambooIME
             string path = ConfigPath;
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            EnforceWenquxingExclusion();
             StringBuilder sb = new StringBuilder();
             foreach (string key in _order)
             {
@@ -112,6 +222,13 @@ namespace BambooIME
         {
             get { return ParseBool(Get("revert.enabled"), true); }
             set { Set("revert.enabled", value ? "1" : "0"); }
+        }
+
+        // ── 自定义短语（与 C++ BambooExtConfig.h phrase.enabled 对应）──
+        public bool PhraseEnabled
+        {
+            get { return ParseBool(Get("phrase.enabled"), true); }
+            set { Set("phrase.enabled", value ? "1" : "0"); }
         }
 
         public int RevertMaxCodePoints
@@ -599,6 +716,7 @@ namespace BambooIME
         {
             if (string.IsNullOrEmpty(code)) return false;
             if (code.Length < 2 || code.Length > 24) return false;
+            if (IsGlossaryReservedTrigger(code)) return false;
             foreach (char c in code)
                 if (c < 0x21 || c > 0x7e) return false;
             return true;
@@ -701,12 +819,33 @@ namespace BambooIME
             return sb.ToString();
         }
 
+        /// <summary>外语学习开关的保留快捷码（与 C++ BambooTriggerText.h 的 kGlossaryToggleCode 一致）。</summary>
+        public const string GlossaryToggleCode = "wy;";
+
+        /// <summary>文曲星开关的保留快捷码（与 C++ BambooTriggerText.h 的 kWenquxingToggleCode 一致）。</summary>
+        public const string WenquxingToggleCode = "mj;";
+
+        /// <summary>触发码经全角标点归一化、ASCII 小写后是否正好是保留的开关快捷码 wy; 或 mj;。</summary>
+        public static bool IsReservedToggleTrigger(string trigger)
+        {
+            if (string.IsNullOrEmpty(trigger)) return false;
+            string normalized = NormalizeTriggerText(trigger).Trim().ToLowerInvariant();
+            return normalized == GlossaryToggleCode || normalized == WenquxingToggleCode;
+        }
+
+        /// <summary>旧名保留，语义同 IsReservedToggleTrigger（同时覆盖 wy; 与 mj;）。</summary>
+        public static bool IsGlossaryReservedTrigger(string trigger)
+        {
+            return IsReservedToggleTrigger(trigger);
+        }
+
         /// <summary>触发码：2–24 个可打印 ASCII 字符，不含 | # =；中文全角标点先转成英文半角，统一小写。</summary>
         public static bool IsValidTrigger(string trigger)
         {
             if (string.IsNullOrEmpty(trigger)) return false;
             string normalized = NormalizeTriggerText(trigger);
             if (normalized.Length < 2 || normalized.Length > 24) return false;
+            if (IsGlossaryReservedTrigger(normalized)) return false;
             foreach (char c in normalized)
             {
                 if (c < 0x21 || c > 0x7e) return false;
@@ -910,6 +1049,298 @@ namespace BambooIME
                 sb.Append(text[i]);
             }
             return sb.ToString();
+        }
+
+        // ── 外语学习（glossary）──────────────────────────────────────
+        // 键名、范围和 C++ BambooGlossary.h 的 GlossaryConfig 保持一致。
+        public const string DefaultGlossaryLanguage = "en";
+        public const int DefaultGlossaryDisplayMode = 1;
+        public const int DefaultGlossaryMaxRows = 6;
+        public const int DefaultGlossaryScanCount = 6;
+        public const int DefaultGlossarySenseCount = 2;
+        public const int DefaultGlossaryMaxChars = 60;
+        public const int DefaultGlossaryFontSize = 10;
+        public const int DefaultGlossaryMinWidth = 360;
+        public const int DefaultGlossaryMaxWidth = 760;
+
+        public bool GlossaryEnabled
+        {
+            get { return ParseBool(Get("glossary.enabled"), false); }
+            set
+            {
+                Set("glossary.enabled", value ? "1" : "0");
+                if (value) Set("wenquxing.enabled", "0");
+            }
+        }
+
+        public string GlossaryLanguage
+        {
+            get
+            {
+                string v = (Get("glossary.language") ?? "").Trim().ToLowerInvariant();
+                return v == "ja" ? "ja" : DefaultGlossaryLanguage;
+            }
+            set { Set("glossary.language", (value ?? "").Trim().ToLowerInvariant() == "ja" ? "ja" : "en"); }
+        }
+
+        /// <summary>0 = 始终显示候选项，1 = 只显示命中的词条（默认）。</summary>
+        public int GlossaryDisplayMode
+        {
+            get { return GetAiInt("glossary.display_mode", DefaultGlossaryDisplayMode, 0, 1); }
+            set { SetAiInt("glossary.display_mode", value, 0, 1); }
+        }
+
+        public int GlossaryMaxRows
+        {
+            get { return GetAiInt("glossary.max_rows", DefaultGlossaryMaxRows, 1, 6); }
+            set { SetAiInt("glossary.max_rows", value, 1, 6); }
+        }
+
+        /// <summary>查词时最多检查的高亮候选数；至少等于显示行数。</summary>
+        public int GlossaryScanCount
+        {
+            get
+            {
+                int v = GetAiInt("glossary.scan_count", DefaultGlossaryScanCount, 1, 16);
+                return v < GlossaryMaxRows ? GlossaryMaxRows : v;
+            }
+            set
+            {
+                int low = GlossaryMaxRows;
+                SetAiInt("glossary.scan_count", value < low ? low : value, low, 16);
+            }
+        }
+
+        public int GlossarySenseCount
+        {
+            get { return GetAiInt("glossary.sense_count", DefaultGlossarySenseCount, 1, 8); }
+            set { SetAiInt("glossary.sense_count", value, 1, 8); }
+        }
+
+        public int GlossaryMaxChars
+        {
+            get { return GetAiInt("glossary.max_chars", DefaultGlossaryMaxChars, 12, 200); }
+            set { SetAiInt("glossary.max_chars", value, 12, 200); }
+        }
+
+        public bool GlossaryShowPos
+        {
+            get { return ParseBool(Get("glossary.show_pos"), true); }
+            set { Set("glossary.show_pos", value ? "1" : "0"); }
+        }
+
+        public bool GlossaryShowStyle
+        {
+            get { return ParseBool(Get("glossary.show_style"), true); }
+            set { Set("glossary.show_style", value ? "1" : "0"); }
+        }
+
+        public bool GlossaryShowDomain
+        {
+            get { return ParseBool(Get("glossary.show_domain"), false); }
+            set { Set("glossary.show_domain", value ? "1" : "0"); }
+        }
+
+        public bool GlossaryShowCl
+        {
+            get { return ParseBool(Get("glossary.show_cl"), true); }
+            set { Set("glossary.show_cl", value ? "1" : "0"); }
+        }
+
+        public int GlossaryFontSize
+        {
+            get { return GetAiInt("glossary.font_size", DefaultGlossaryFontSize, 10, 24); }
+            set { SetAiInt("glossary.font_size", value, 10, 24); }
+        }
+
+        public int GlossaryMinWidth
+        {
+            get { return GetAiInt("glossary.min_width", DefaultGlossaryMinWidth, 220, 1200); }
+            set { SetAiInt("glossary.min_width", value, 220, 1200); }
+        }
+
+        public int GlossaryMaxWidth
+        {
+            get
+            {
+                int low = GlossaryMinWidth;
+                return GetAiInt("glossary.max_width",
+                    DefaultGlossaryMaxWidth < low ? low : DefaultGlossaryMaxWidth, low, 1600);
+            }
+            set
+            {
+                int low = GlossaryMinWidth;
+                SetAiInt("glossary.max_width", value < low ? low : value, low, 1600);
+            }
+        }
+
+        /// <summary>空串表示跟随皮肤；否则为 #RRGGBB。</summary>
+        public string GlossaryBackground
+        {
+            get
+            {
+                string v = (Get("glossary.background") ?? "").Trim();
+                return IsValidGlossaryBackground(v) ? v.ToUpperInvariant() : "";
+            }
+            set
+            {
+                string v = (value ?? "").Trim();
+                Set("glossary.background", IsValidGlossaryBackground(v) ? v.ToUpperInvariant() : "");
+            }
+        }
+
+        /// <summary>默认 false：点一个词就上屏并结束本次组合；true：保留候选继续点。</summary>
+        public bool GlossaryContinuous
+        {
+            get { return ParseBool(Get("glossary.continuous"), false); }
+            set { Set("glossary.continuous", value ? "1" : "0"); }
+        }
+
+        public static bool IsValidGlossaryBackground(string value)
+        {
+            if (value == null || value.Length != 7 || value[0] != '#') return false;
+            for (int i = 1; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                    return false;
+            }
+            return true;
+        }
+
+        // ── 文曲星（wenquxing）──────────────────────────────────────
+        // 键名、范围和 C++ BambooWenquxing.h 的 WenquxingConfig 保持一致。
+        public const string DefaultWenquxingEnabledPacks = "mingju,songci1000,tangshi1000";
+        public const int DefaultWenquxingMaxRows = 3;
+        public const int DefaultWenquxingMaxChars = 40;
+        public const int DefaultWenquxingMinTitleLen = 2;
+        public const int DefaultWenquxingMinSegLen = 4;
+        public const int DefaultWenquxingFontSize = 12;
+        public const int DefaultWenquxingMinWidth = 360;
+        public const int DefaultWenquxingMaxWidth = 760;
+        public const int MaxWenquxingPacks = 64;
+        public const int MaxWenquxingPackIdLength = 48;
+
+        /// <summary>把逗号分隔的词包 id 规范化为小写、去重、只保留 [a-z0-9_-]（1–48 字符），用逗号连接。</summary>
+        public static string NormalizeWenquxingPacks(string value)
+        {
+            List<string> kept = new List<string>();
+            if (!string.IsNullOrEmpty(value))
+            {
+                foreach (string raw in value.Split(','))
+                {
+                    string id = raw.Trim().ToLowerInvariant();
+                    if (id.Length == 0 || id.Length > MaxWenquxingPackIdLength) continue;
+                    bool ok = true;
+                    foreach (char c in id)
+                    {
+                        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok || kept.Contains(id)) continue;
+                    kept.Add(id);
+                    if (kept.Count >= MaxWenquxingPacks) break;
+                }
+            }
+            return string.Join(",", kept.ToArray());
+        }
+
+        public bool WenquxingEnabled
+        {
+            get { return ParseBool(Get("wenquxing.enabled"), false); }
+            set
+            {
+                Set("wenquxing.enabled", value ? "1" : "0");
+                if (value) Set("glossary.enabled", "0");
+            }
+        }
+
+        public string WenquxingEnabledPacks
+        {
+            get { return NormalizeWenquxingPacks(Get("wenquxing.enabled_packs") ?? DefaultWenquxingEnabledPacks); }
+            set { Set("wenquxing.enabled_packs", NormalizeWenquxingPacks(value)); }
+        }
+
+        public int WenquxingMaxRows
+        {
+            get { return GetAiInt("wenquxing.max_rows", DefaultWenquxingMaxRows, 1, 6); }
+            set { SetAiInt("wenquxing.max_rows", value, 1, 6); }
+        }
+
+        public int WenquxingMaxChars
+        {
+            get { return GetAiInt("wenquxing.max_chars", DefaultWenquxingMaxChars, 4, 100); }
+            set { SetAiInt("wenquxing.max_chars", value, 4, 100); }
+        }
+
+        public int WenquxingMinTitleLen
+        {
+            get { return GetAiInt("wenquxing.min_title_len", DefaultWenquxingMinTitleLen, 1, 8); }
+            set { SetAiInt("wenquxing.min_title_len", value, 1, 8); }
+        }
+
+        public int WenquxingMinSegLen
+        {
+            get { return GetAiInt("wenquxing.min_seg_len", DefaultWenquxingMinSegLen, 1, 8); }
+            set { SetAiInt("wenquxing.min_seg_len", value, 1, 8); }
+        }
+
+        public int WenquxingFontSize
+        {
+            get { return GetAiInt("wenquxing.font_size", DefaultWenquxingFontSize, 10, 24); }
+            set { SetAiInt("wenquxing.font_size", value, 10, 24); }
+        }
+
+        public int WenquxingMinWidth
+        {
+            get { return GetAiInt("wenquxing.min_width", DefaultWenquxingMinWidth, 220, 1200); }
+            set { SetAiInt("wenquxing.min_width", value, 220, 1200); }
+        }
+
+        public int WenquxingMaxWidth
+        {
+            get
+            {
+                int low = WenquxingMinWidth;
+                return GetAiInt("wenquxing.max_width",
+                    DefaultWenquxingMaxWidth < low ? low : DefaultWenquxingMaxWidth, low, 1600);
+            }
+            set
+            {
+                int low = WenquxingMinWidth;
+                SetAiInt("wenquxing.max_width", value < low ? low : value, low, 1600);
+            }
+        }
+
+        /// <summary>空串表示跟随皮肤；否则为 #RRGGBB。</summary>
+        public string WenquxingBackground
+        {
+            get
+            {
+                string v = (Get("wenquxing.background") ?? "").Trim();
+                return IsValidGlossaryBackground(v) ? v.ToUpperInvariant() : "";
+            }
+            set
+            {
+                string v = (value ?? "").Trim();
+                Set("wenquxing.background", IsValidGlossaryBackground(v) ? v.ToUpperInvariant() : "");
+            }
+        }
+
+        /// <summary>默认 false：点一个词条就上屏并结束本次组合；true：保留候选继续点。</summary>
+        public bool WenquxingContinuous
+        {
+            get { return ParseBool(Get("wenquxing.continuous"), false); }
+            set { Set("wenquxing.continuous", value ? "1" : "0"); }
+        }
+
+        public bool WenquxingShowSource
+        {
+            get { return ParseBool(Get("wenquxing.show_source"), true); }
+            set { Set("wenquxing.show_source", value ? "1" : "0"); }
         }
     }
 }

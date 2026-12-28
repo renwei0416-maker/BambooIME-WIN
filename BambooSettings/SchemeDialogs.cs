@@ -475,22 +475,6 @@ namespace BambooIME
                 foreach (string path in result.Deleted) manifest.Files.Remove(path);
                 if (!SchemeStore.WriteManifest(dir, manifest)) summary.AppendLine("注意：同步清单写入失败，检查更新与增量更新可能不可用。");
 
-                // 上游仓库可能没有 default.yaml（例如 rime-cangjie、rime-zhengma）。
-                // 桌面端没有 Android 的共享默认兜底，这里在缺省时按方案目录补一份最小可用的方案列表。
-                if (!File.Exists(Path.Combine(dir, "default.yaml")))
-                {
-                    List<string> ids = new List<string>();
-                    foreach (string sid in entry.SchemaList)
-                        if (File.Exists(Path.Combine(dir, sid + ".schema.yaml")) && !ids.Contains(sid)) ids.Add(sid);
-                    if (ids.Count == 0)
-                        foreach (SchemaOption option in YamlStore.ListSchemas(dir)) if (!ids.Contains(option.Id)) ids.Add(option.Id);
-                    if (ids.Count > 0)
-                    {
-                        try { File.WriteAllText(Path.Combine(dir, "default.yaml"), SchemeRepair.BuildDefaultYaml(ids), new UTF8Encoding(false)); summary.AppendLine("已按方案目录生成 default.yaml（" + ids.Count + " 个方案）。"); }
-                        catch (Exception ex) { summary.AppendLine("生成 default.yaml 失败：" + ex.Message); }
-                    }
-                }
-
                 SchemeHistoryRecord record = new SchemeHistoryRecord();
                 record.Time = SchemeStore.UtcNow();
                 record.Host = entry.Host; record.Repo = entry.Repo; record.Branch = entry.Branch; record.Root = entry.Root ?? "";
@@ -990,7 +974,7 @@ namespace BambooIME
                     source.SynthesizeDefault = candidate != null && !candidate.HasDefault && candidate.SchemaIds.Count > 0;
                     if (source.SynthesizeDefault) source.SchemaList = new List<string>(candidate.SchemaIds);
                     source.Note = SchemeClient.HostName(host) + " · " + repo + (string.IsNullOrEmpty(root) ? "" : " / " + root) + "　·　" + (probe.Candidates.Count > 1 ? "仓库内有 " + probe.Candidates.Count + " 个方案目录，已选最浅的" : "单个方案目录");
-                    if (candidate != null && !candidate.HasDefault) source.Note += "　·　缺少 default.yaml，安装时将按方案列表生成";
+                    if (candidate != null && !candidate.HasDefault) source.Note += "　·　缺少 default.yaml，安装后需自行补充";
                     sources.Add(source);
                     if (!SchemeStore.WriteSources(sources)) error = "写入自定义来源列表失败，请检查数据根是否可写：" + DataStore.Root;
                 }

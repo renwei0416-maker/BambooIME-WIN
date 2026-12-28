@@ -17,6 +17,8 @@ using the = std::unique_ptr<T>;
 typedef std::function<
     void(size_t* const, size_t* const, bool* const, bool* const)>
     UICallbackFunc;
+// 外语学习：提交一个外文词；continuous=true 表示保留组合连续点词。
+typedef std::function<void(const std::wstring&, bool)> GlossaryCallbackFunc;
 
 enum ClientCapabilities {
   INLINE_PREEDIT_CAPABLE = 1,
@@ -56,7 +58,10 @@ class UI {
   bool RenderPreviewToPixels(std::vector<uint8_t>& pixels,
                              int& width,
                              int& height);
+  // n42 文曲星「，」「。」键处理；返回 true 表示该键已被候选窗消费。
+  bool HandleWenquxingPunctuation(wchar_t ch);
   UICallbackFunc& uiCallback() { return _uiCallback; }
+  GlossaryCallbackFunc& glossaryCallback() { return _glossaryCallback; }
   // compatibility shim for existing call sites
   void SetUICallBack(const UICallbackFunc& func) { _uiCallback = func; }
   void SetCallback(const UICallbackFunc& func) { _uiCallback = func; }
@@ -71,5 +76,6 @@ class UI {
   UIStyle ostyle_;
   bool in_server_;
   UICallbackFunc _uiCallback;
+  GlossaryCallbackFunc _glossaryCallback;
 };
 }  // namespace weasel

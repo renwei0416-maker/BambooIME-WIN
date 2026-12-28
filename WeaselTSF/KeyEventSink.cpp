@@ -34,6 +34,22 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
       else if (ke.keycode == ibus::Down)
         ke.keycode = ibus::Up;
     }
+    // n42：文曲星「，」「。」键（对齐安卓版口径）——在发给 Rime 之前处理。
+    //   「，」上屏当前显示的第一条；
+    //   「。」全部命中数==2 时上屏第二条，>=3 时循环轮换（不上屏），
+    //        无命中或仅 1 条命中时不接管（仍作普通句号交给 Rime）。
+    //   带 Shift/Ctrl/Alt 或松开事件不接管。点词上屏仍走原有的 glossaryCallback。
+    if (!keyCountToSimulate && _cand &&
+        (ke.mask & (ibus::SHIFT_MASK | ibus::CONTROL_MASK | ibus::ALT_MASK |
+                    ibus::RELEASE_MASK)) == 0 &&
+        (ke.keycode == static_cast<UINT>(L',') ||
+         ke.keycode == static_cast<UINT>(L'.')) &&
+        _cand->HandleWenquxingPunctuation(static_cast<wchar_t>(ke.keycode))) {
+      *pfEaten = TRUE;
+      prevfEaten = *pfEaten;
+      prevKeyEvent = ke;
+      return;
+    }
     if (!keyCountToSimulate)
       *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
 

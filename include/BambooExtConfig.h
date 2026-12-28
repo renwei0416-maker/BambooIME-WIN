@@ -8,6 +8,9 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "shell32.lib")
+#endif
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -16,6 +19,8 @@
 #include <BambooAi.h>
 #include <BambooActions.h>
 #include <BambooTriggerText.h>
+#include <BambooGlossary.h>
+#include <BambooWenquxing.h>
 
 namespace weasel {
 namespace bamboo {
@@ -107,10 +112,14 @@ inline std::wstring ExtConfigPath() {
 // 这里再校验一遍，避免手工改坏配置文件把服务端弄崩。
 struct ExtConfig {
   bool revert_enabled = true;
+  // n50: 任意方案的自定义短语。独立于方案启用，仅由设置中心写入。
+  bool phrase_enabled = true;
   std::vector<std::wstring> revert_triggers;
   int revert_max_code_points = 500;
   AiConfig ai;
   ActionsConfig actions;
+  GlossaryConfig glossary;
+  WenquxingConfig wenquxing;
 
   static const int kDefaultMaxCodePoints = 500;
   static const int kMinMaxCodePoints = 1;
@@ -122,6 +131,7 @@ struct ExtConfig {
   // 触发码：2–24 个可打印 ASCII 字符，不含 | # =。
   // 全角/中文标点先归一化为对应的英文按键字符（如 "aa，" → "aa,"），再校验。
   static bool IsValidTrigger(const std::wstring& raw) {
+    if (IsReservedToggleTrigger(raw)) return false;
     const std::wstring trigger = NormalizeTriggerText(raw);
     if (trigger.size() < kMinTriggerUnits || trigger.size() > 24) return false;
     for (size_t i = 0; i < trigger.size(); ++i) {
@@ -148,6 +158,10 @@ struct ExtConfig {
       revert_max_code_points = kMaxMaxCodePoints;
     ai.Sanitize();
     actions.Sanitize(revert_triggers);
+    glossary.Sanitize();
+    wenquxing.Sanitize();
+    // 「文曲星」与「外语学习」互斥：配置里两者同时为开时，以文曲星优先。
+    if (wenquxing.enabled) glossary.enabled = false;
   }
 };
 
@@ -195,6 +209,8 @@ inline void ParseExtConfig(const std::wstring& text, ExtConfig* cfg) {
     std::wstring value = Trim(line.substr(eq + 1));
     if (key == L"revert.enabled") {
       c.revert_enabled = ParseExtBool(value, c.revert_enabled);
+    } else if (key == L"phrase.enabled") {
+      c.phrase_enabled = ParseExtBool(value, c.phrase_enabled);
     } else if (key == L"revert.triggers") {
       c.revert_triggers.clear();
       size_t start = 0;
@@ -271,6 +287,63 @@ inline void ParseExtConfig(const std::wstring& text, ExtConfig* cfg) {
       c.actions.max_code_points = ParseExtInt(value, c.actions.max_code_points);
     } else if (key == L"ai.mode_order") {
       mode_order = value;
+    } else if (key == L"glossary.enabled") {
+      c.glossary.enabled = ParseExtBool(value, c.glossary.enabled);
+    } else if (key == L"glossary.language") {
+      c.glossary.language = value;
+    } else if (key == L"glossary.display_mode") {
+      c.glossary.display_mode =
+          ParseExtInt(value, c.glossary.display_mode);
+    } else if (key == L"glossary.max_rows") {
+      c.glossary.max_rows = ParseExtInt(value, c.glossary.max_rows);
+    } else if (key == L"glossary.scan_count") {
+      c.glossary.scan_count = ParseExtInt(value, c.glossary.scan_count);
+    } else if (key == L"glossary.sense_count") {
+      c.glossary.sense_count = ParseExtInt(value, c.glossary.sense_count);
+    } else if (key == L"glossary.max_chars") {
+      c.glossary.max_chars = ParseExtInt(value, c.glossary.max_chars);
+    } else if (key == L"glossary.show_pos") {
+      c.glossary.show_pos = ParseExtBool(value, c.glossary.show_pos);
+    } else if (key == L"glossary.show_style") {
+      c.glossary.show_style = ParseExtBool(value, c.glossary.show_style);
+    } else if (key == L"glossary.show_domain") {
+      c.glossary.show_domain = ParseExtBool(value, c.glossary.show_domain);
+    } else if (key == L"glossary.show_cl") {
+      c.glossary.show_cl = ParseExtBool(value, c.glossary.show_cl);
+    } else if (key == L"glossary.font_size") {
+      c.glossary.font_size = ParseExtInt(value, c.glossary.font_size);
+    } else if (key == L"glossary.min_width") {
+      c.glossary.min_width = ParseExtInt(value, c.glossary.min_width);
+    } else if (key == L"glossary.max_width") {
+      c.glossary.max_width = ParseExtInt(value, c.glossary.max_width);
+    } else if (key == L"glossary.background") {
+      c.glossary.background = value;
+    } else if (key == L"glossary.continuous") {
+      c.glossary.continuous = ParseExtBool(value, c.glossary.continuous);
+    } else if (key == L"wenquxing.enabled") {
+      c.wenquxing.enabled = ParseExtBool(value, c.wenquxing.enabled);
+    } else if (key == L"wenquxing.enabled_packs") {
+      c.wenquxing.enabled_packs = value;
+    } else if (key == L"wenquxing.max_rows") {
+      c.wenquxing.max_rows = ParseExtInt(value, c.wenquxing.max_rows);
+    } else if (key == L"wenquxing.max_chars") {
+      c.wenquxing.max_chars = ParseExtInt(value, c.wenquxing.max_chars);
+    } else if (key == L"wenquxing.min_title_len") {
+      c.wenquxing.min_title_len = ParseExtInt(value, c.wenquxing.min_title_len);
+    } else if (key == L"wenquxing.min_seg_len") {
+      c.wenquxing.min_seg_len = ParseExtInt(value, c.wenquxing.min_seg_len);
+    } else if (key == L"wenquxing.font_size") {
+      c.wenquxing.font_size = ParseExtInt(value, c.wenquxing.font_size);
+    } else if (key == L"wenquxing.min_width") {
+      c.wenquxing.min_width = ParseExtInt(value, c.wenquxing.min_width);
+    } else if (key == L"wenquxing.max_width") {
+      c.wenquxing.max_width = ParseExtInt(value, c.wenquxing.max_width);
+    } else if (key == L"wenquxing.background") {
+      c.wenquxing.background = value;
+    } else if (key == L"wenquxing.continuous") {
+      c.wenquxing.continuous = ParseExtBool(value, c.wenquxing.continuous);
+    } else if (key == L"wenquxing.show_source") {
+      c.wenquxing.show_source = ParseExtBool(value, c.wenquxing.show_source);
     } else if (key.compare(0, 8, L"ai.mode.") == 0) {
       const std::wstring rest = key.substr(8);
       const size_t dot = rest.rfind(L'.');
@@ -363,6 +436,89 @@ inline bool ReadTextFileUtf8(const std::wstring& path, std::wstring* out) {
   return true;
 }
 
+// n38：写入 UTF-8 文本（不带 BOM）。
+inline bool WriteTextFileUtf8(const std::wstring& path, const std::wstring& text) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                              static_cast<int>(text.size()), NULL, 0, NULL, NULL);
+  if (n < 0) return false;
+  std::string bytes(static_cast<size_t>(n), '\0');
+  if (n > 0 &&
+      WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                          &bytes[0], n, NULL, NULL) != n)
+    return false;
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  bool ok = bytes.empty() ||
+            WriteFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &written,
+                      NULL) != FALSE;
+  if (ok && written != bytes.size()) ok = false;
+  FlushFileBuffers(h);
+  CloseHandle(h);
+  return ok;
+}
+
+// n38：按行改写 bamboo-ext.conf 里的一个键，其余行（含注释与行尾符）原样保留；
+// 键不存在时追加到末尾。服务端用它持久化「外语学习」开关，设置中心下一次
+// Load 就会读到新值。
+inline bool WriteExtConfigValue(const std::wstring& key,
+                               const std::wstring& value) {
+  const std::wstring path = ExtConfigPath();
+  std::wstring text;
+  if (!ReadTextFileUtf8(path, &text)) text.clear();
+  const std::wstring target = AsciiLower(Trim(key));
+  std::wstring out;
+  out.reserve(text.size() + key.size() + value.size() + 8);
+  bool written = false;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    const size_t nl = text.find(L'\n', pos);
+    std::wstring line = (nl == std::wstring::npos) ? text.substr(pos)
+                                                   : text.substr(pos, nl - pos);
+    bool has_cr = !line.empty() && line.back() == L'\r';
+    if (has_cr) line.pop_back();
+    bool skip = false;
+    const std::wstring trimmed = Trim(line);
+    if (!trimmed.empty() && trimmed[0] != L'#') {
+      const size_t eq = trimmed.find(L'=');
+      if (eq != std::wstring::npos &&
+          AsciiLower(Trim(trimmed.substr(0, eq))) == target) {
+        if (written) {
+          skip = true;
+        } else {
+          line = key + L"=" + value;
+          written = true;
+        }
+      }
+    }
+    if (!skip) {
+      out += line;
+      if (has_cr) out += L'\r';
+      if (nl != std::wstring::npos) out += L'\n';
+    }
+    if (nl == std::wstring::npos) break;
+    pos = nl + 1;
+  }
+  if (!written) {
+    if (!out.empty() && out.back() != L'\n') out += L'\n';
+    out += key + L"=" + value + L"\n";
+  }
+  CreateDirectoryW(BambooDataRoot().c_str(), NULL);
+  return WriteTextFileUtf8(path, out);
+}
+
+// n38：「外语学习」开关（glossary.enabled）的持久化写入。
+inline bool WriteGlossaryEnabled(bool enabled) {
+  return WriteExtConfigValue(L"glossary.enabled", enabled ? L"1" : L"0");
+}
+
+// n39：「文曲星」开关（wenquxing.enabled）的持久化写入。
+inline bool WriteWenquxingEnabled(bool enabled) {
+  return WriteExtConfigValue(L"wenquxing.enabled", enabled ? L"1" : L"0");
+}
+
 // 文件变更（mtime / 大小变化）时重新读取；文件不存在时用默认值。
 class ExtConfigStore {
  public:
@@ -392,9 +548,6 @@ class ExtConfigStore {
       else
         fresh.Sanitize();
       config_ = fresh;
-      if (exists_) {
-        LOG(INFO) << "bamboo ext config reloaded from " << path_;
-      }
     }
     return config_;
   }

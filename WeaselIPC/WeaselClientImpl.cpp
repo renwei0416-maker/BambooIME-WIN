@@ -224,6 +224,18 @@ bool ClientImpl::BambooNotice(DWORD notice) {
   return ret != 0;
 }
 
+bool ClientImpl::BambooRecord(const std::wstring& text, DWORD kind) {
+  if (!_Active())
+    return false;
+  try {
+    channel << text;
+  } catch (DWORD) {
+    return false;
+  }
+  LRESULT ret = _SendMessage(WEASEL_IPC_BAMBOO_RECORD, kind, session_id);
+  return ret != 0;
+}
+
 bool ClientImpl::BambooAiText(const std::wstring& text) {
   if (!_Active())
     return false;
@@ -381,6 +393,10 @@ bool Client::BambooRevertResult(int deleted) {
 
 bool Client::BambooNotice(DWORD notice) {
   return m_pImpl->BambooNotice(notice);
+}
+
+bool Client::BambooRecord(const std::wstring& text, DWORD kind) {
+  return m_pImpl->BambooRecord(text, kind);
 }
 
 bool Client::BambooAiText(const std::wstring& text) {

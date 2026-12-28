@@ -8,17 +8,36 @@
 #include "TriangleMenu.h"
 
 #include <BambooMenu.h>
+#include <BambooExtConfig.h>
 #include <gdiplus.h>
 #include <windowsx.h>
+
+// stdafx.h pins NTDDI_VERSION to the Windows 8.1 baseline, which hides the
+// DirectDraw/DirectWrite 5 declarations in dcommon.h and dwrite_3.h. They are
+// only touched through QueryInterface at runtime, so asking the SDK for the
+// declarations (before dcommon.h is first pulled in) is safe.
+#undef NTDDI_VERSION
+#define NTDDI_VERSION NTDDI_WIN10_RS2
+#include <d2d1_1.h>
+#include <dwrite_3.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #pragma comment(lib, "gdiplus.lib")
+// n52: Direct2D/DirectWrite colour emoji (Noto Color Emoji / Segoe UI Emoji).
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 namespace weasel {
 
@@ -264,6 +283,361 @@ LRESULT CALLBACK InjectTestWndProc(HWND hwnd,
   }
   return DefWindowProcW(hwnd, message, wparam, lparam);
 }
+
+// ---- n52: colour emoji rendering -----------------------------------------
+// Noto Color Emoji is a CBDT/CBLC bitmap font.  GDI+ splits ZWJ/flag/keycap
+// sequences into their pieces and its fallback cannot draw the newer code
+// points at all (tofu boxes).  Direct2D's software WIC render target with
+// D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT shapes the sequence and draws the
+// colour glyph.  The premultiplied result is cached and composited with
+// Gdiplus::Graphics::DrawImage, so the panel paint path (including the
+// layered window) and all non-emoji pages stay unchanged.  Without the
+// downloaded font the same path falls back to the system "Segoe UI Emoji".
+
+const size_t kEmojiCacheMax = 512;
+
+// Code points that make a symbol an emoji presentation candidate even on
+// pages other than PAGE_EMOJI (favourites reuse recorded symbols).  Only the
+// BMP ranges used by emoji data are listed; the emoji page itself always uses
+// the colour path.
+bool IsEmojiColorText(const std::wstring& text) {
+  for (const wchar_t ch : text) {
+    const unsigned int cp = static_cast<unsigned int>(ch);
+    if (cp >= 0xD800 && cp <= 0xDFFF)  // surrogate pair (astral emoji)
+      return true;
+    if (cp == 0x200D || cp == 0xFE0F || cp == 0x20E3)
+      return true;
+    if (cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049 ||
+        cp == 0x2122 || cp == 0x2139 || cp == 0x24C2 || cp == 0x3030 ||
+        cp == 0x303D || cp == 0x3297 || cp == 0x3299)
+      return true;
+    if ((cp >= 0x2194 && cp <= 0x21AA) || (cp >= 0x231A && cp <= 0x23FA) ||
+        (cp >= 0x25AA && cp <= 0x25FE) || (cp >= 0x2600 && cp <= 0x27BF) ||
+        (cp >= 0x2934 && cp <= 0x2935) || (cp >= 0x2B05 && cp <= 0x2B55))
+      return true;
+  }
+  return false;
+}
+
+class EmojiRenderer {
+ public:
+  static EmojiRenderer& Instance() {
+    // Process-lifetime singleton on purpose: WeaselServer calls
+    // CoUninitialize before static destructors run, so releasing DirectWrite /
+    // WIC / GDI+ objects there could touch already torn-down runtimes.  The
+    // renderer is only ever needed while the process is alive.
+    static EmojiRenderer* renderer = new EmojiRenderer();
+    return *renderer;
+  }
+
+  // Re-reads the font file signature (path, size, mtime).  A change drops the
+  // private collection and every cached glyph; the next Draw() rebuilds it,
+  // so downloading or removing the font takes effect on the next repaint
+  // without restarting WeaselServer.
+  void SyncFontSource() {
+    if (!EnsureInit())
+      return;
+    const std::wstring path =
+        bamboo::BambooDataRoot() + L"\\fonts\\NotoColorEmoji.ttf";
+    std::wstring signature = path;
+    WIN32_FILE_ATTRIBUTE_DATA info = {};
+    bool exists = false;
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+      exists = true;
+      wchar_t tail[96];
+      swprintf_s(tail, L"|%08lX|%08lX|%08lX%08lX",
+                 static_cast<unsigned long>(info.nFileSizeHigh),
+                 static_cast<unsigned long>(info.nFileSizeLow),
+                 static_cast<unsigned long>(info.ftLastWriteTime.dwHighDateTime),
+                 static_cast<unsigned long>(info.ftLastWriteTime.dwLowDateTime));
+      signature += tail;
+    }
+    if (signature == m_font_signature)
+      return;
+    m_font_signature = signature;
+    m_noto.Reset();
+    m_cache.clear();
+    if (exists)
+      BuildFontCollection(path);
+  }
+
+  // Returns a cached cell-sized bitmap (premultiplied alpha) or nullptr when
+  // the colour path is unavailable; the caller then falls back to GDI+.
+  Gdiplus::Bitmap* Draw(const std::wstring& text,
+                        int width,
+                        int height,
+                        float font_px,
+                        COLORREF color) {
+    if (!m_init_ok || text.empty() || width <= 0 || height <= 0 ||
+        width > 1024 || height > 1024)
+      return nullptr;
+    const int font_q =
+        static_cast<int>(std::lround(font_px * 4.f));
+    if (font_q < 8)
+      return nullptr;
+    wchar_t tail[96];
+    swprintf_s(tail, L"|%d|%d|%d|%06lX", width, height, font_q,
+               static_cast<unsigned long>(color & 0xFFFFFF));
+    std::wstring key = text + tail;
+    auto found = m_cache.find(key);
+    if (found != m_cache.end())
+      return found->second.image.get();
+    if (m_cache.size() >= kEmojiCacheMax)
+      m_cache.clear();
+    EmojiCacheEntry entry;
+    if (!RenderToPixels(text, width, height, static_cast<float>(font_q) / 4.f,
+                        color, &entry.pixels))
+      return nullptr;
+    entry.image.reset(new Gdiplus::Bitmap(
+        width, height, width * 4, PixelFormat32bppPARGB, entry.pixels.data()));
+    if (!entry.image || entry.image->GetLastStatus() != Gdiplus::Ok)
+      return nullptr;
+    auto inserted = m_cache.emplace(std::move(key), std::move(entry));
+    return inserted.first->second.image.get();
+  }
+
+  bool HasPrivateFont() const { return m_noto.Get() != nullptr; }
+  size_t CachedGlyphCount() const { return m_cache.size(); }
+
+  // Test-only helper: shapes `text` with the active font source and reports
+  // how many glyph runs / glyphs DirectWrite produced.  A ZWJ family, flag or
+  // keycap sequence should count one glyph; without shaping each code point
+  // would come out as its own glyph.
+  bool ShapeStats(const std::wstring& text, float font_px, int* glyphs,
+                  int* runs, float* advance) {
+    if (!m_init_ok || text.empty() || !glyphs || !runs || !advance)
+      return false;
+    *glyphs = 0;
+    *runs = 0;
+    *advance = 0.f;
+    const bool private_font = m_noto.Get() != nullptr;
+    const wchar_t* family =
+        private_font ? L"Noto Color Emoji" : L"Segoe UI Emoji";
+    IDWriteFontCollection* collection =
+        private_font ? m_noto.Get() : nullptr;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+    HRESULT hr = m_dw->CreateTextFormat(
+        family, collection, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, font_px, L"en-us", &format);
+    if (FAILED(hr))
+      return false;
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    hr = m_dw->CreateTextLayout(
+        text.c_str(), static_cast<UINT32>(text.size()), format.Get(), 256.f,
+        256.f, &layout);
+    if (FAILED(hr))
+      return false;
+    CountingTextRenderer counter;
+    hr = layout->Draw(nullptr, &counter, 0.f, 0.f);
+    if (FAILED(hr))
+      return false;
+    DWRITE_TEXT_METRICS metrics = {};
+    layout->GetMetrics(&metrics);
+    *glyphs = counter.glyphs;
+    *runs = counter.runs;
+    *advance = metrics.widthIncludingTrailingWhitespace;
+    return counter.runs > 0;
+  }
+
+ private:
+  struct CountingTextRenderer : public IDWriteTextRenderer {
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
+                                             void** object) override {
+      if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWriteTextRenderer) ||
+          riid == __uuidof(IDWritePixelSnapping)) {
+        *object = this;
+        return S_OK;
+      }
+      *object = nullptr;
+      return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(
+        void*, BOOL* disabled) override {
+      *disabled = TRUE;
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(
+        void*, DWRITE_MATRIX* transform) override {
+      *transform = DWRITE_MATRIX{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* dip) override {
+      *dip = 1.f;
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(
+        void*, FLOAT, FLOAT, DWRITE_MEASURING_MODE,
+        const DWRITE_GLYPH_RUN* run, const DWRITE_GLYPH_RUN_DESCRIPTION*,
+        IUnknown*) override {
+      ++runs;
+      if (run)
+        glyphs += static_cast<int>(run->glyphCount);
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(void*, FLOAT, FLOAT,
+                                             const DWRITE_UNDERLINE*,
+                                             IUnknown*) override {
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*, FLOAT, FLOAT,
+                                                 const DWRITE_STRIKETHROUGH*,
+                                                 IUnknown*) override {
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT,
+                                                IDWriteInlineObject*, BOOL, BOOL,
+                                                IUnknown*) override {
+      return S_OK;
+    }
+    int glyphs = 0;
+    int runs = 0;
+  };
+
+  struct EmojiCacheEntry {
+    std::vector<BYTE> pixels;
+    std::unique_ptr<Gdiplus::Bitmap> image;
+  };
+
+  bool EnsureInit() {
+    if (m_init_tried)
+      return m_init_ok;
+    m_init_tried = true;
+    // WeaselServer may already have initialised COM on this thread; an
+    // RPC_E_CHANGED_MODE answer is fine because WIC still works.
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_wic))))
+      return false;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                                 IID_PPV_ARGS(&m_d2d))))
+      return false;
+    if (FAILED(DWriteCreateFactory(
+            DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+            reinterpret_cast<IUnknown**>(m_dw.GetAddressOf()))))
+      return false;
+    if (FAILED(m_dw.As(&m_dw5)))
+      return false;
+    m_init_ok = true;
+    return true;
+  }
+
+  void BuildFontCollection(const std::wstring& path) {
+    if (m_dw5.Get() == nullptr)
+      return;
+    Microsoft::WRL::ComPtr<IDWriteFontSetBuilder> builder;
+    HRESULT hr = m_dw5->CreateFontSetBuilder(&builder);
+    Microsoft::WRL::ComPtr<IDWriteFontSetBuilder1> builder1;
+    if (SUCCEEDED(hr))
+      hr = builder.As(&builder1);
+    Microsoft::WRL::ComPtr<IDWriteFontFile> file;
+    if (SUCCEEDED(hr))
+      hr = m_dw->CreateFontFileReference(path.c_str(), nullptr, &file);
+    if (SUCCEEDED(hr))
+      hr = builder1->AddFontFile(file.Get());
+    Microsoft::WRL::ComPtr<IDWriteFontSet> set;
+    if (SUCCEEDED(hr))
+      hr = builder1->CreateFontSet(&set);
+    Microsoft::WRL::ComPtr<IDWriteFontCollection1> collection;
+    if (SUCCEEDED(hr))
+      hr = m_dw5->CreateFontCollectionFromFontSet(set.Get(), &collection);
+    if (FAILED(hr) || collection.Get() == nullptr ||
+        collection->GetFontFamilyCount() < 1)
+      return;
+    m_noto = collection;
+  }
+
+  bool RenderToPixels(const std::wstring& text,
+                      int width,
+                      int height,
+                      float font_px,
+                      COLORREF color,
+                      std::vector<BYTE>* out) {
+    Microsoft::WRL::ComPtr<IWICBitmap> target;
+    HRESULT hr = m_wic->CreateBitmap(
+        static_cast<UINT>(width), static_cast<UINT>(height),
+        GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &target);
+    if (FAILED(hr))
+      return false;
+    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                          D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget> rt;
+    hr = m_d2d->CreateWicBitmapRenderTarget(target.Get(), &props, &rt);
+    if (FAILED(hr))
+      return false;
+    const bool private_font = m_noto.Get() != nullptr;
+    const wchar_t* family =
+        private_font ? L"Noto Color Emoji" : L"Segoe UI Emoji";
+    IDWriteFontCollection* collection =
+        private_font ? m_noto.Get() : nullptr;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+    hr = m_dw->CreateTextFormat(
+        family, collection, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, font_px, L"en-us", &format);
+    if (FAILED(hr))
+      return false;
+    format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    hr = m_dw->CreateTextLayout(
+        text.c_str(), static_cast<UINT32>(text.size()), format.Get(),
+        static_cast<float>(width), static_cast<float>(height), &layout);
+    if (FAILED(hr))
+      return false;
+    rt->BeginDraw();
+    rt->Clear(nullptr);  // transparent black; the panel backdrop shows through
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+    const D2D1_COLOR_F ink =
+        D2D1::ColorF(GetRValue(color) / 255.0f, GetGValue(color) / 255.0f,
+                     GetBValue(color) / 255.0f, 1.0f);
+    if (SUCCEEDED(rt->CreateSolidColorBrush(ink, &brush))) {
+      rt->DrawTextLayout(D2D1::Point2F(0.f, 0.f), layout.Get(), brush.Get(),
+                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
+    hr = rt->EndDraw();
+    if (FAILED(hr))
+      return false;
+    WICRect rect = {0, 0, width, height};
+    Microsoft::WRL::ComPtr<IWICBitmapLock> lock;
+    hr = target->Lock(&rect, WICBitmapLockRead, &lock);
+    if (FAILED(hr))
+      return false;
+    UINT stride = 0;
+    hr = lock->GetStride(&stride);
+    if (FAILED(hr) || stride < static_cast<UINT>(width * 4))
+      return false;
+    UINT buffer_size = 0;
+    BYTE* data = nullptr;
+    hr = lock->GetDataPointer(&buffer_size, &data);
+    if (FAILED(hr) || data == nullptr)
+      return false;
+    const size_t row_bytes = static_cast<size_t>(width) * 4;
+    if (buffer_size < (static_cast<size_t>(height) - 1) * stride + row_bytes)
+      return false;
+    out->resize(row_bytes * static_cast<size_t>(height));
+    for (int y = 0; y < height; ++y)
+      std::memcpy(out->data() + static_cast<size_t>(y) * row_bytes,
+                  data + static_cast<size_t>(y) * stride, row_bytes);
+    return true;
+  }
+
+  bool m_init_tried = false;
+  bool m_init_ok = false;
+  Microsoft::WRL::ComPtr<IWICImagingFactory> m_wic;
+  Microsoft::WRL::ComPtr<ID2D1Factory> m_d2d;
+  Microsoft::WRL::ComPtr<IDWriteFactory> m_dw;
+  Microsoft::WRL::ComPtr<IDWriteFactory5> m_dw5;
+  Microsoft::WRL::ComPtr<IDWriteFontCollection1> m_noto;
+  std::wstring m_font_signature;
+  std::unordered_map<std::wstring, EmojiCacheEntry> m_cache;
+};
 
 }  // namespace
 
@@ -1255,6 +1629,13 @@ void SymbolPanel::DrawGrid(Gdiplus::Graphics& g) {
       (std::min)(rows - 1, (m_scroll + view_h - 1) / row_h);
   const float max_text_w = static_cast<float>(cell_w) - 8.f * s;
   const float max_text_h = static_cast<float>(row_h) - 4.f * s;
+  const bool emoji_page = m_page == bamboo_symbols::PAGE_EMOJI;
+  const bool favorite_page = m_page == bamboo_symbols::PAGE_FAVORITE;
+  EmojiRenderer& color_emoji = EmojiRenderer::Instance();
+  if (emoji_page || favorite_page)
+    color_emoji.SyncFontSource();
+  const float emoji_font_px = static_cast<float>(
+      (std::max)(12, static_cast<int>(std::lround(row_h * 0.60f))));
   for (int row = first_row; row <= last_row; ++row) {
     for (int col = 0; col < cols; ++col) {
       const int index = row * cols + col;
@@ -1275,6 +1656,16 @@ void SymbolPanel::DrawGrid(Gdiplus::Graphics& g) {
         highlight.bottom -= static_cast<int>(std::lround(3.f * s));
         bamboo_popup::FillRoundRect(g, highlight, 6.f * s, theme.accent,
                                     0x28);
+      }
+      if (emoji_page || (favorite_page && IsEmojiColorText(text))) {
+        const int cell_px_w = cell.right - cell.left;
+        const int cell_px_h = cell.bottom - cell.top;
+        Gdiplus::Bitmap* bitmap = color_emoji.Draw(
+            text, cell_px_w, cell_px_h, emoji_font_px, theme.text);
+        if (bitmap) {
+          g.DrawImage(bitmap, cell.left, cell.top, cell_px_w, cell_px_h);
+          continue;
+        }
       }
       const ItemFontKind kind = PickItemFontKind(text);
       const Gdiplus::FontFamily* family = ui_family;
@@ -2508,15 +2899,21 @@ int SymbolPanel::RunSnapshot(const std::wstring& dir) {
   const std::wstring theme_name = EnvString(L"BAMBOOIME_SYMBOLPANEL_THEME");
   const bool light = _wcsicmp(theme_name.c_str(), L"light") == 0;
   if (light) {
+    // UIStyle colour fields are 0xAABBGGRR: the alpha byte must be opaque or
+    // FollowThemePalette treats the seeded light colours as absent.
     UIStyle& style = ui.style();
-    style.back_color = RGB(250, 249, 245);
-    style.candidate_back_color = RGB(255, 255, 255);
-    style.text_color = RGB(40, 40, 40);
-    style.candidate_text_color = RGB(30, 30, 30);
-    style.comment_text_color = RGB(130, 130, 130);
-    style.hilited_candidate_back_color = RGB(60, 140, 110);
+    style.back_color = 0xFF000000 | RGB(250, 249, 245);
+    style.candidate_back_color = 0xFF000000 | RGB(255, 255, 255);
+    style.text_color = 0xFF000000 | RGB(40, 40, 40);
+    style.candidate_text_color = 0xFF000000 | RGB(30, 30, 30);
+    style.comment_text_color = 0xFF000000 | RGB(130, 130, 130);
+    style.hilited_candidate_back_color = 0xFF000000 | RGB(60, 140, 110);
   }
   SymbolPanel panel(ui);
+  // The interactive panel resolves the color mode in ShowAt; the offline
+  // snapshot bypasses ShowAt, so resolve it here from the isolated root's
+  // bamboo-statusbar.ini (follow_theme for -light runs, default for dark).
+  panel.SyncTheme();
   if (!panel.m_hwnd)
     panel.Create(nullptr);
   UI& ref = ui;
@@ -2621,6 +3018,199 @@ int SymbolPanel::RunSnapshot(const std::wstring& dir) {
   return failed == 0 ? 0 : 1;
 }
 
+// n52: offline proof for the colour emoji path.  Every item of the emoji page
+// is shaped (glyph count / runs / advance) and rendered at the same cell size
+// the live panel uses at 96 dpi (64x46, 28 px font), then measured for ink and
+// chroma.  With Noto Color Emoji installed into the isolated root every item
+// must paint coloured pixels; with the system fallback the items the machine
+// cannot cover show up as monochrome tofu.  Output is CSV + a summary so the
+// numbers can be diffed between the two font sources.
+int SymbolPanel::RunEmojiTest(const std::wstring& dir) {
+  if (dir.empty())
+    return 2;
+  const std::wstring root = EnvString(L"BAMBOOIME_ROOT");
+  if (root.empty())
+    return 3;  // isolation guard: never touch the real profile in this test
+  if (!bamboo_menu::GdiplusToken())
+    return 1;
+  CreateDirectoryW(dir.c_str(), nullptr);
+  EmojiRenderer& renderer = EmojiRenderer::Instance();
+  renderer.SyncFontSource();
+  const bool private_font = renderer.HasPrivateFont();
+  const int kCellW = 64;
+  const int kCellH = 46;
+  const float kFontPx = 28.f;
+  const auto& page = bamboo_symbols::Pages()[bamboo_symbols::PAGE_EMOJI];
+  std::ofstream csv((dir + L"\\emojitest.csv").c_str(), std::ios::binary);
+  std::ofstream summary((dir + L"\\emojitest-summary.txt").c_str(),
+                        std::ios::binary);
+  if (!csv || !summary)
+    return 1;
+  csv << "group,index,hex,alpha_px,color_px,bbox_w,bbox_h,glyphs,runs,advance_w\n";
+  int total = 0, rendered = 0, empty = 0, colored = 0, mono_only = 0;
+  int shaped = 0, single = 0, multi = 0, zero = 0;
+  int zwj_total = 0, zwj_single = 0, flag_total = 0, flag_single = 0;
+  int keycap_total = 0, keycap_single = 0;
+  std::string multi_list;
+  std::string special_list;
+  for (size_t g = 0; g < page.groups.size(); ++g) {
+    const auto& items = page.groups[g].items;
+    for (size_t i = 0; i < items.size(); ++i) {
+      const std::wstring& text = items[i];
+      ++total;
+      std::string hex;
+      bool has_zwj = false, has_ri = false, has_keycap = false;
+      bool is_special = false;
+      for (size_t k = 0; k < text.size(); ++k) {
+        unsigned cp = static_cast<unsigned>(text[k]);
+        if (cp >= 0xD800 && cp <= 0xDBFF && k + 1 < text.size()) {
+          const unsigned lo = static_cast<unsigned>(text[k + 1]);
+          if (lo >= 0xDC00 && lo <= 0xDFFF) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+            ++k;
+          }
+        }
+        if (cp == 0x200D)
+          has_zwj = true;
+        if (cp >= 0x1F1E6 && cp <= 0x1F1FF)
+          has_ri = true;
+        if (cp == 0x20E3)
+          has_keycap = true;
+        if (cp == 0x1F972 || cp == 0x1FAE0 || cp == 0x1FAF6)
+          is_special = true;
+        char buf[16];
+        sprintf_s(buf, "%04X", cp);
+        if (!hex.empty())
+          hex += '-';
+        hex += buf;
+      }
+      int glyphs = 0, runs = 0;
+      float advance = 0.f;
+      const bool shape_ok =
+          renderer.ShapeStats(text, kFontPx, &glyphs, &runs, &advance);
+      if (shape_ok) {
+        ++shaped;
+        if (glyphs == 1)
+          ++single;
+        else if (glyphs > 1)
+          ++multi;
+        else
+          ++zero;
+      }
+      if (has_zwj) {
+        ++zwj_total;
+        if (glyphs == 1)
+          ++zwj_single;
+      }
+      if (has_ri) {
+        ++flag_total;
+        if (glyphs == 1)
+          ++flag_single;
+      }
+      if (has_keycap) {
+        ++keycap_total;
+        if (glyphs == 1)
+          ++keycap_single;
+      }
+      int alpha_px = 0, color_px = 0, bbox_w = 0, bbox_h = 0;
+      Gdiplus::Bitmap* bmp =
+          renderer.Draw(text, kCellW, kCellH, kFontPx, RGB(255, 255, 255));
+      if (bmp) {
+        ++rendered;
+        Gdiplus::Rect rect(0, 0, kCellW, kCellH);
+        Gdiplus::BitmapData data = {};
+        if (bmp->LockBits(&rect, Gdiplus::ImageLockModeRead,
+                          PixelFormat32bppPARGB, &data) == Gdiplus::Ok) {
+          int min_x = kCellW, min_y = kCellH, max_x = -1, max_y = -1;
+          for (int y = 0; y < kCellH; ++y) {
+            const BYTE* row = static_cast<const BYTE*>(data.Scan0) +
+                              static_cast<size_t>(y) *
+                                  static_cast<size_t>(data.Stride);
+            for (int x = 0; x < kCellW; ++x) {
+              const int b = row[x * 4], gg = row[x * 4 + 1],
+                        r = row[x * 4 + 2], a = row[x * 4 + 3];
+              if (a <= 8)
+                continue;
+              ++alpha_px;
+              if (x < min_x)
+                min_x = x;
+              if (x > max_x)
+                max_x = x;
+              if (y < min_y)
+                min_y = y;
+              if (y > max_y)
+                max_y = y;
+              const int hi = (std::max)(r, (std::max)(gg, b));
+              const int lo = (std::min)(r, (std::min)(gg, b));
+              if (hi - lo > 24)
+                ++color_px;
+            }
+          }
+          bmp->UnlockBits(&data);
+          if (max_x >= 0) {
+            bbox_w = max_x - min_x + 1;
+            bbox_h = max_y - min_y + 1;
+          }
+        }
+      }
+      if (alpha_px == 0)
+        ++empty;
+      if (color_px > 0)
+        ++colored;
+      else if (alpha_px > 0)
+        ++mono_only;
+      if (color_px == 0 && alpha_px > 0 && bmp) {
+        // Keep the monochrome-looking cells for visual review.
+        const std::wstring mono_dir = dir + L"\\mono";
+        CreateDirectoryW(mono_dir.c_str(), nullptr);
+        wchar_t mono_name[64];
+        swprintf_s(mono_name, L"\\g%u-i%u.png", static_cast<unsigned>(g),
+                   static_cast<unsigned>(i));
+        CLSID clsid;
+        if (EncoderClsid(L"image/png", &clsid) >= 0)
+          bmp->Save((mono_dir + mono_name).c_str(), &clsid, nullptr);
+      }
+      char line[512];
+      sprintf_s(line, "%u,%u,%s,%d,%d,%d,%d,%d,%d,%.2f\n",
+                static_cast<unsigned>(g), static_cast<unsigned>(i),
+                hex.c_str(), alpha_px, color_px, bbox_w, bbox_h, glyphs, runs,
+                advance);
+      csv << line;
+      if (is_special)
+        special_list += "item " + hex + " color_px=" + std::to_string(color_px) +
+                        " glyphs=" + std::to_string(glyphs) +
+                        " advance=" + std::to_string(advance) + "\n";
+      if (glyphs > 1 && multi_list.size() < 4000)
+        multi_list += "multi " + hex + " glyphs=" + std::to_string(glyphs) +
+                      " runs=" + std::to_string(runs) +
+                      " advance=" + std::to_string(advance) + "\n";
+    }
+  }
+  summary << "private_font=" << (private_font ? 1 : 0) << "\n";
+  summary << "glyph_family="
+          << (private_font ? "Noto Color Emoji" : "Segoe UI Emoji") << "\n";
+  summary << "cell=" << kCellW << "x" << kCellH << " font_px=" << kFontPx
+          << "\n";
+  summary << "groups=" << page.groups.size() << "\n";
+  summary << "total=" << total << "\n";
+  summary << "rendered=" << rendered << "\n";
+  summary << "empty=" << empty << "\n";
+  summary << "colored=" << colored << "\n";
+  summary << "mono_only=" << mono_only << "\n";
+  summary << "shaped=" << shaped << "\n";
+  summary << "single_glyph=" << single << "\n";
+  summary << "multi_glyph=" << multi << "\n";
+  summary << "zero_glyph=" << zero << "\n";
+  summary << "zwj_total=" << zwj_total << " zwj_single=" << zwj_single << "\n";
+  summary << "flag_total=" << flag_total << " flag_single=" << flag_single
+          << "\n";
+  summary << "keycap_total=" << keycap_total << " keycap_single=" << keycap_single
+          << "\n";
+  summary << "-- new-emoji samples --\n" << special_list;
+  summary << "-- multi-glyph items (first 4000 chars) --\n" << multi_list;
+  return rendered == total ? 0 : 1;
+}
+
 int RunBambooSymbolCommand(const wchar_t* command) {
   if (!command)
     return -1;
@@ -2645,6 +3235,8 @@ int RunBambooSymbolCommand(const wchar_t* command) {
     return SymbolPanel::RunInjectTest();
   if (_wcsicmp(verb.c_str(), L"/symbolpanel-snapshot") == 0)
     return SymbolPanel::RunSnapshot(rest);
+  if (_wcsicmp(verb.c_str(), L"/symbolpanel-emojitest") == 0)
+    return SymbolPanel::RunEmojiTest(rest);
   if (_wcsicmp(verb.c_str(), L"/trianglemenu-selftest") == 0)
     return TriangleMenu::RunSelfTest();
   return -1;

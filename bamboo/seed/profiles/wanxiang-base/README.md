@@ -4,12 +4,8 @@
 
 **重塑 Rime 生态，带来极致的输入体验。**
 
-[![快速上手](https://img.shields.io/badge/快速上手-4CAF50?style=flat-square)](https://amzxyz.github.io/rime-wanxiang/doc/intro)
-[![使用文档](https://img.shields.io/badge/使用文档-2563EB?style=flat-square)](https://amzxyz.github.io/rime-wanxiang/)
-<br>
-[![QQ一群](https://img.shields.io/badge/QQ一群-11033572-343A46?style=flat-square)](https://qm.qq.com/q/gyciKKejmg)
-[![QQ二群](https://img.shields.io/badge/QQ二群-11631066-343A46?style=flat-square)](https://qm.qq.com/q/OUmfv9kQcW)
-[![Telegram](https://img.shields.io/badge/Telegram-229ED9?style=flat-square&logo=telegram&logoColor=white)](https://t.me/wanxiangpinyin)
+[![快速上手](https://img.shields.io/badge/🚀_快速上手-探索文档-4CAF50?style=for-the-badge)](https://amzxyz.github.io/)
+[![GitHub](https://img.shields.io/badge/⭐_GitHub_仓库-访问主页-2ea44f?style=for-the-badge)](https://github.com/amzxyz/rime-wanxiang)
 <br>
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 [![GitHub Release](https://img.shields.io/github/v/release/amzxyz/rime-wanxiang?filter=!nightly)](https://github.com/amzxyz/rime-wanxiang/releases/)
@@ -22,7 +18,7 @@
 
 ## 🌌 万象拼音——基于深度优化的词库和语法模型
 
-> **💎 核心基石：** [万象词库](https://github.com/amzxyz/rime-wanxiang-data) 经 AI 与海量语料深度优化(目前已进入手动维护期)，是一款专为“语句流”“类大厂”打造的全方案立体词库。它将**带调拼音标注、词组构成与精准词频**作为体验基石，以日常与专业词汇为主体，结合语法模型，为您带来精准、流畅的输入体验。万象拼音携带其核心词库，扩展词库可点击链接获取。
+> **💎 核心基石：** [万象词库](https://github.com/amzxyz/RIME-LMDG) 经 AI 与海量语料深度优化(目前已进入手动维护期)，是一款专为“语句流”“类大厂”打造的全方案立体词库。它将**带调拼音标注、词组构成与精准词频**作为体验基石，以日常与专业词汇为主体，结合语法模型，为您带来精准、流畅的输入体验。
 
 * **开放生态**：支持高度自定义，鼓励通过“词库 + 转写”打造您的专属输入方案。
 * **持续打磨**：我们极度重视数据准确与时效，欢迎随时反馈。

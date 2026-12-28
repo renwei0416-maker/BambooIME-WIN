@@ -58,6 +58,11 @@ inline std::wstring TailCodePoints(const std::wstring& text, size_t n) {
   return text.substr(text.size() - TailUnits(text, n));
 }
 
+// n45：账本原样记录上屏文本（含前导空格与 \n）。实测文曲星词条在 Windows
+// 记事本里每个换行只占 1 个 UTF-16 单元，故不再做 CRLF 归一（n44 的
+// GlossaryDocumentText 会把多行词条多算「换行数」个字符）。n43/n44 回退字数
+// 不对的根因是 IPC 正文偏移丢掉开头 6 个单元，已在 PipeChannel 修正。
+
 // 上屏账本：最多保留 kMaxEntries 条；回退按「最近一条 → 更早」顺序消费。
 // 一条只被回退一部分时，剩余前缀留在栈顶等待下一次触发。
 // n16j：条目带来源标记（用户上屏 / AI 助手注入的回复）。AI 发送时从账本往回拼

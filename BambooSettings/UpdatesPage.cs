@@ -457,7 +457,7 @@ namespace BambooIME
         {
             currentCard = NewCard(170);
             AddLabelStack("UpdateLicenseTitle", "许可与来源", 12f, true, P.Text, 24, 18);
-            AddWrapStack("UpdateLicenseBody", "Windows 内核：rime/weasel 0.18.0（GPLv3）。预装方案：wanxiang-base，取自 BambooIME Android 版，版本 18.4.0，CC BY 4.0。\r\n完整来源、版本信息与校验记录保存在项目的 README、docs 与各方案的 bamboo-package.json 中。", 9f, false, P.Muted, 24, 54, wrap);
+            AddWrapStack("UpdateLicenseBody", "Windows 内核：rime/weasel 0.18.0（GPLv3）。预装方案：wanxiang-base，来自 amzxyz/rime-wanxiang 官方 v18.4.2 基础版（经 CNB 下载），CC BY 4.0。\r\n完整来源、版本信息与校验记录保存在项目的 README、docs 与各方案的 bamboo-package.json 中。", 9f, false, P.Muted, 24, 54, wrap);
         }
     }
 }

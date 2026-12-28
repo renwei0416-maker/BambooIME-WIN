@@ -69,7 +69,7 @@ namespace BambooIME
 
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "0.0.4";
+        public const string CurrentVersion = "0.0.5";
         public const string GitHubFeed = "https://github.com/renwei0416-maker/BambooIME-WIN/releases/latest/download/update-win.json";
         public const string CnbFeed = "https://cnb.cool/renwei.co/BambooIME-WIN/-/releases/latest/download/update-win.json";
         public const string ReleasesPage = "https://github.com/renwei0416-maker/BambooIME-WIN/releases";

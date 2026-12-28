@@ -159,9 +159,9 @@ namespace BambooIME
     /// <summary>六个分组入口（工作台 / 输入配置 / 外观配置 / 数据与维护 / 扩展能力 / 输入统计）的 Fluent 侧栏。</summary>
     public class Sidebar : Control
     {
-        public readonly string[] Items = { "概览", "方案管理", "输入配置向导", "主题", "候选样式", "万象设置", "数据与迁移", "更新与关于", "方案工具", "词库导入", "用户词管理", "状态条指示器", "扩展功能", "语音输入", "输入回退", "AI 助手", "快捷动作", "手写板", "剪贴板", "截图", "输入报告", "统计设置" };
+        public readonly string[] Items = { "概览", "方案管理", "输入配置向导", "主题", "候选样式", "万象设置", "数据与迁移", "更新与关于", "方案工具", "词库导入", "用户词管理", "状态条指示器", "扩展功能", "语音输入", "输入回退", "AI 助手", "快捷动作", "手写板", "剪贴板", "截图", "输入报告", "统计设置", "外语学习", "文曲星", "自定义短语", "打字练习", "符号面板" };
         public static readonly string[] GroupTitles = { "工作台", "输入配置", "外观配置", "数据与维护", "扩展能力", "输入统计" };
-        public static readonly int[][] GroupItems = { new[] { 0, 1, 8 }, new[] { 2, 5 }, new[] { 3, 4, 11 }, new[] { 6, 9, 10, 7 }, new[] { 12, 13, 14, 15, 16, 17, 18, 19 }, new[] { 20, 21 } };
+        public static readonly int[][] GroupItems = { new[] { 0, 1, 8 }, new[] { 2, 5, 24, 26 }, new[] { 3, 4, 11 }, new[] { 6, 9, 10, 7 }, new[] { 12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 25 }, new[] { 20, 21 } };
         private static readonly Color[] LightHue = { Color.FromArgb(0x0F, 0x6C, 0xBD), Color.FromArgb(0x0E, 0x7C, 0x86), Color.FromArgb(0xB1, 0x3F, 0x72), Color.FromArgb(0xB4, 0x53, 0x0A), Color.FromArgb(0x7A, 0x5A, 0xC8), Color.FromArgb(0x2A, 0x8A, 0x55) };
         private static readonly Color[] DarkHue = { Color.FromArgb(0x7C, 0xC0, 0xFF), Color.FromArgb(0x5F, 0xD4, 0xDD), Color.FromArgb(0xF0, 0x8D, 0xC0), Color.FromArgb(0xF2, 0xA7, 0x6B), Color.FromArgb(0xBD, 0xA5, 0xF5), Color.FromArgb(0x8F, 0xD3, 0xA8) };
 

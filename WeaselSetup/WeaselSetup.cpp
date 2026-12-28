@@ -11,6 +11,9 @@
 
 #include <ShellScalingApi.h>
 #pragma comment(lib, "Shcore.lib")
+#include <RestartManager.h>
+#include <vector>
+#pragma comment(lib, "Rstrtmgr.lib")
 CAppModule _Module;
 
 static int Run(LPTSTR lpCmdLine);
@@ -53,6 +56,177 @@ static std::wstring install_dir() {
   size_t pos = dir.find_last_of(L"\\");
   dir.resize(pos);
   return dir;
+}
+
+// Programs loaded with the TSF text service keep their own copy of the UI
+// DLL mapped until they exit. Restart them so a new build is active in every
+// program right after installation.
+struct RestartHostEntry {
+  DWORD pid = 0;
+  bool restartable = false;
+  std::wstring name;
+  std::wstring path;
+  HANDLE process = NULL;
+};
+
+static bool HostExeNameIs(const std::wstring& path, const wchar_t* name) {
+  size_t pos = path.find_last_of(L"\\/");
+  std::wstring base = pos == std::wstring::npos ? path : path.substr(pos + 1);
+  return _wcsicmp(base.c_str(), name) == 0;
+}
+
+static std::wstring HostImagePath(DWORD pid) {
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h)
+    return std::wstring();
+  WCHAR buf[32768];
+  DWORD size = _countof(buf);
+  std::wstring path;
+  if (QueryFullProcessImageNameW(h, 0, buf, &size))
+    path.assign(buf, size);
+  CloseHandle(h);
+  return path;
+}
+
+static bool IsExcludedHostExe(const std::wstring& path) {
+  if (path.empty())
+    return false;
+  return HostExeNameIs(path, L"WeaselSetup.exe") ||
+         HostExeNameIs(path, L"WeaselServer.exe") ||
+         HostExeNameIs(path, L"WeaselDeployer.exe") ||
+         HostExeNameIs(path, L"BambooSettings.exe") ||
+         HostExeNameIs(path, L"BambooUpdateHelper.exe") ||
+         HostExeNameIs(path, L"uninstall.exe");
+}
+
+static std::wstring HostNameList(const std::vector<RestartHostEntry>& hosts) {
+  std::wstring text;
+  for (const auto& host : hosts) {
+    if (!text.empty())
+      text += L"\n";
+    text += L"  · " + host.name;
+  }
+  return text;
+}
+
+static int RestartHosts(bool silent) {
+  WCHAR sys_dir[MAX_PATH] = {0};
+  UINT sys_len = GetSystemDirectoryW(sys_dir, _countof(sys_dir));
+  if (sys_len == 0 || sys_len >= _countof(sys_dir))
+    return 0;
+  std::wstring dll_path = std::wstring(sys_dir) + L"\\BambooIME.dll";
+  if (GetFileAttributesW(dll_path.c_str()) == INVALID_FILE_ATTRIBUTES)
+    return 0;
+
+  DWORD session = 0;
+  WCHAR session_key[CCH_RM_SESSION_KEY + 1] = {0};
+  if (RmStartSession(&session, 0, session_key) != ERROR_SUCCESS)
+    return 0;
+
+  LPCWSTR resources[] = {dll_path.c_str()};
+  DWORD rc = RmRegisterResources(session, 1, resources, 0, NULL, 0, NULL);
+  std::vector<RestartHostEntry> hosts;
+  if (rc == ERROR_SUCCESS) {
+    UINT needed = 0;
+    UINT count = 0;
+    DWORD reason = 0;
+    rc = RmGetList(session, &needed, &count, NULL, &reason);
+    std::vector<RM_PROCESS_INFO> infos;
+    if (rc == ERROR_MORE_DATA && needed > 0) {
+      infos.resize(needed);
+      count = needed;
+      rc = RmGetList(session, &needed, &count, infos.data(), &reason);
+      if (rc == ERROR_SUCCESS) {
+        for (UINT i = 0; i < count; ++i) {
+          const RM_PROCESS_INFO& info = infos[i];
+          DWORD pid = info.Process.dwProcessId;
+          if (pid == GetCurrentProcessId())
+            continue;
+          if (info.ApplicationType == RmCritical)
+            continue;
+          std::wstring path = HostImagePath(pid);
+          if (IsExcludedHostExe(path))
+            continue;
+          RestartHostEntry host;
+          host.pid = pid;
+          host.restartable = info.bRestartable != FALSE;
+          host.path = path;
+          host.name = info.strAppName[0]
+                          ? std::wstring(info.strAppName)
+                          : (path.empty() ? std::wstring(L"未知程序") : path);
+          hosts.push_back(host);
+        }
+      }
+    }
+  }
+  if (hosts.empty())
+  {
+    RmEndSession(session);
+    return 0;
+  }
+
+  if (!silent) {
+    std::wstring message =
+        L"BambooIME 已更新。以下程序仍在使用旧版输入法界面：\n\n" +
+        HostNameList(hosts) +
+        L"\n\n要让新版本立即生效，需要重新启动这些程序；未保存的内容可能丢失。\n\n"
+        L"点「确定」立即重新启动这些程序；点「取消」稍后自行关闭并重新打开它们（或重启电脑）。";
+    if (MessageBoxW(NULL, message.c_str(), L"BambooIME 更新完成",
+                    MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) !=
+        IDOK)
+    {
+      RmEndSession(session);
+      return 0;
+    }
+  }
+
+  for (auto& host : hosts) {
+    host.process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                               FALSE, host.pid);
+  }
+
+  RmShutdown(session, 0, NULL);
+  RmRestart(session, 0, NULL);
+  RmEndSession(session);
+
+  std::vector<std::wstring> failed;
+  ULONGLONG deadline = GetTickCount64() + 6000;
+  for (auto& host : hosts) {
+    bool exited = false;
+    if (host.process) {
+      ULONGLONG now = GetTickCount64();
+      DWORD wait = deadline > now ? static_cast<DWORD>(deadline - now) : 0;
+      exited = WaitForSingleObject(host.process, wait) == WAIT_OBJECT_0;
+    }
+    if (!host.restartable) {
+      if (exited && !host.path.empty()) {
+        HINSTANCE started = ShellExecuteW(NULL, L"open", host.path.c_str(),
+                                          NULL, NULL, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(started) <= 32)
+          failed.push_back(host.name);
+      } else if (!exited) {
+        failed.push_back(host.name);
+      }
+    }
+    if (host.process)
+      CloseHandle(host.process);
+  }
+
+  if (!failed.empty()) {
+    std::wstring failed_text;
+    for (const auto& name : failed) {
+      if (!failed_text.empty())
+        failed_text += L"\n";
+      failed_text += L"  · " + name;
+    }
+    std::wstring message =
+        L"以下程序未能自动重新启动，请保存工作后手动关闭并重新打开它们（或重启电脑），"
+        L"新版本才会对这些程序生效：\n\n" +
+        failed_text;
+    MessageBoxW(NULL, message.c_str(), L"BambooIME 更新提示",
+                MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+  }
+  return 0;
 }
 
 static int CustomInstall(bool installing) {
@@ -196,10 +370,16 @@ static int Run(LPTSTR lpCmdLine) {
           L"/toggleascii   - Toggle ASCII on open/close(ctrl+space)\n"
           L"/testing       - Set update channel to testing\n"
           L"/release       - Set update channel to release\n"
+          L"/restart-hosts - Restart programs that use the previous UI DLL\n"
           L"/userdir:<dir> - Set user directory\n",
           L"BambooIME 苍竹输入法 安装程序", MB_ICONINFORMATION | MB_OK);
     }
     return 0;
+  }
+  if (GetParamByPrefix(lpCmdLine, L"/restart-hosts")) {
+    if (!IsProcAdmin())
+      return RestartAsAdmin(lpCmdLine);
+    return RestartHosts(wcsstr(lpCmdLine, L"/silent") != NULL);
   }
   bool uninstalling = !wcscmp(L"/u", lpCmdLine);
   if (uninstalling) {
