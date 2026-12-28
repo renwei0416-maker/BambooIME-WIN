@@ -12,13 +12,23 @@ Windows 中文输入法。以小狼毫（Rime for Windows / Weasel）0.18.0 为�
 
 ## 界面预览
 
-**主题工作台**：一套主题同时照亮浅色与深色，四套配色共八套浅 / 深方案。
+**设置中心 · 概览（首页）**：一屏查看当前输入方案、当前主题与输入法服务状态，常用设置一键直达；支持浅色 / 深色两套外观。
+
+![设置中心概览（浅色）](docs/images/settings-overview-light.png)
+
+![设置中心概览（深色）](docs/images/settings-overview-dark.png)
+
+**主题工作台**：一套主题同时照亮浅色与深色，主题包与浅 / 深配色角色集中管理，主题卡片实时预览。
 
 ![主题工作台](docs/images/settings-theme.png)
 
 **候选样式**：调整候选窗的字体、字号、布局与配色，保存前用真实 Weasel 样式草稿实时预览。
 
 ![候选样式](docs/images/settings-candidate-style.png)
+
+**符号面板**：表情页使用彩色字体整形渲染，组合表情（ZWJ 序列）、国旗与键帽按单个字形显示；未安装字体时可在设置页一键下载 Noto Color Emoji。
+
+![符号面板](docs/images/settings-symbolpanel-light.png)
 
 **原生候选窗**：平铺主题包编译后由 Weasel 原生渲染，支持横排 / 竖排、浅色 / 深色。
 
