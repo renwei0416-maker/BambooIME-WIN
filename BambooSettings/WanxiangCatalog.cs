@@ -390,6 +390,15 @@ namespace BambooIME
         public const string BeginMarker = "# >>> BambooIME 万象拼音托管块（编码与辅助码）";
         public const string EndMarker = "# <<< BambooIME 万象拼音托管块";
         public const string Quanpin = "全拼";
+        /// <summary>万象双拼在主方案里有节点，但 mixedcode / reverse 子方案没有对应节点。</summary>
+        public const string WanxiangShuangpin = "万象双拼";
+
+        /// <summary>内置快照 custom/ 里的子方案补丁模板（相对快照根目录）。</summary>
+        private static readonly string[] SubschemaTemplates = new string[]
+        {
+            "custom/wanxiang_mixedcode.custom.yaml",
+            "custom/wanxiang_reverse.custom.yaml"
+        };
 
         public static readonly string[] Schemes = new string[]
         {
@@ -434,6 +443,89 @@ namespace BambooIME
             catch (Exception ex) { error = "读取 " + file + " 失败：" + ex.Message; return null; }
             WanxiangTuningState existing = ReadManagedSettings(RawYaml.Parse(text).Lines);
             return WriteManagedBlockForTuning(profileDir, schemaId, nodes, existing, out error);
+        }
+
+        /// <summary>
+        /// 替换子方案补丁里 __patch 列表的编码节点（如 wanxiang_algebra:/mixed/全拼 → /mixed/小鹤双拼）。
+        /// 只认 wanxiang_algebra:/&lt;section&gt;/&lt;全拼或双拼名&gt; 的条目；混合派生、笔画类型、注释行等都不动。
+        /// </summary>
+        private static string ReplaceSubschemaEncoding(string text, string section, string encoding, out bool found)
+        {
+            bool hit = false;
+            Regex re = new Regex(@"(?m)^([ \t]*-[ \t]*wanxiang_algebra:/" + section + @"/)([^\s#]+)");
+            HashSet<string> tokens = new HashSet<string>(StringComparer.Ordinal);
+            tokens.Add(Quanpin);
+            foreach (string s in Schemes)
+                if (s != WanxiangShuangpin) tokens.Add(s);
+            string result = re.Replace(text ?? "", delegate(Match m)
+            {
+                if (!tokens.Contains(m.Groups[2].Value)) return m.Value;
+                hit = true;
+                return m.Groups[1].Value + encoding;
+            });
+            found = hit;
+            return result;
+        }
+
+        /// <summary>
+        /// 把内置快照 custom/ 下的 wanxiang_mixedcode.custom.yaml 与 wanxiang_reverse.custom.yaml 写到方案目录根部：
+        /// 按所选编码替换 /mixed/、/reverse/ 节点。选“万象双拼”时子方案没有对应节点，按模板原样复制（已有文件不动）。
+        /// 已有同名文件只改编码节点，其余内容（注释、/26jian、用户自己的修改）保留；没有可识别节点时保留原样。
+        /// </summary>
+        public static bool WriteSubschemaPatches(string profileDir, bool shuangpin, string scheme, out string error)
+        {
+            error = null;
+            string enc = (!shuangpin || string.IsNullOrEmpty(scheme)) ? Quanpin : scheme;
+            bool copyOnly = enc == WanxiangShuangpin;
+            List<string> targets = new List<string>();
+            List<string> contents = new List<string>();
+            WanxiangSeed seed = null;
+            try { seed = WanxiangSeed.Open(); }
+            catch (Exception ex) { error = "读取内置万象方案模板失败：" + ex.Message; return false; }
+            using (seed)
+            {
+                foreach (string rel in SubschemaTemplates)
+                {
+                    string name = Path.GetFileName(rel);
+                    string section = name.IndexOf("mixedcode", StringComparison.Ordinal) >= 0 ? "mixed" : "reverse";
+                    string target = Path.Combine(profileDir, name);
+                    if (File.Exists(target))
+                    {
+                        if (copyOnly) continue; // 万象双拼：只复制文件，不改已有文件里的节点。
+                        string existing;
+                        try { existing = File.ReadAllText(target); }
+                        catch (Exception ex) { error = "读取 " + target + " 失败：" + ex.Message; return false; }
+                        bool found;
+                        string updated = ReplaceSubschemaEncoding(existing, section, enc, out found);
+                        if (!found || updated == existing) continue; // 用户自己的写法里没有可识别节点：保留原样。
+                        targets.Add(target);
+                        contents.Add(updated);
+                        continue;
+                    }
+                    string templateFile = seed.FilePath(rel);
+                    string template;
+                    try { template = File.ReadAllText(templateFile); }
+                    catch (Exception ex) { error = "读取内置模板 " + templateFile + " 失败：" + ex.Message; return false; }
+                    if (copyOnly)
+                    {
+                        targets.Add(target);
+                        contents.Add(template);
+                        continue;
+                    }
+                    bool templateFound;
+                    string content = ReplaceSubschemaEncoding(template, section, enc, out templateFound);
+                    if (!templateFound)
+                    {
+                        error = "内置模板缺少 wanxiang_algebra:/" + section + "/ 编码节点：" + templateFile;
+                        return false;
+                    }
+                    targets.Add(target);
+                    contents.Add(content);
+                }
+            }
+            for (int i = 0; i < targets.Count; i++)
+                if (!ManagedBlocks.WriteAtomic(targets[i], contents[i], out error)) return false;
+            return true;
         }
 
         /// <summary>
@@ -510,6 +602,7 @@ namespace BambooIME
             if (pro && profileId == WanxiangCatalog.BaseId) { error = "基础版方案包不含 Pro 辅助码。请先在输入配置向导中选择 Wanxiang Pro 并生成。"; return false; }
             string file = WriteManagedBlock(profileDir, schemaId, BuildNodes(pro, shuangpin, scheme, aux), out error);
             if (file == null) return false;
+            if (!WriteSubschemaPatches(profileDir, shuangpin, scheme, out error)) return false;
             try
             {
                 YamlStore.WriteEnabledSchemaIds(profileDir, new List<string> { schemaId }, "由 BambooIME 输入配置向导写入：当前启用的输入方案");
