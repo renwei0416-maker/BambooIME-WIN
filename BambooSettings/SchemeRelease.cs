@@ -290,6 +290,7 @@ namespace BambooIME
                 if (release != null) sb.AppendLine("release=" + release.Tag + " name=" + release.Name);
                 if (asset != null) sb.AppendLine("asset=" + asset.Name + " size=" + asset.Size + " url=" + asset.Url);
                 sb.AppendLine("error=" + (ex == null ? "" : ex.ToString()));
+                DataRetention.RotateLog(LogFilePath);
                 File.AppendAllText(LogFilePath, sb.ToString() + Environment.NewLine, new UTF8Encoding(false));
             }
             catch { }

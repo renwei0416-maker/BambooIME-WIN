@@ -46,7 +46,7 @@ namespace BambooIME
             return result;
         }
 
-        /// <summary>读取 schema 默认值，再用 custom 的显式设置覆盖；供页面展示。</summary>
+        /// <summary>读取 schema 默认值，再用 custom 托管块里的显式设置覆盖；供页面展示。块外用户区不读。</summary>
         public static WanxiangTuningState Read(string profileDir, string schemaId)
         {
             WanxiangTuningState state = new WanxiangTuningState();
@@ -55,13 +55,18 @@ namespace BambooIME
             try
             {
                 string file = Path.Combine(profileDir, schemaId + ".custom.yaml");
-                if (File.Exists(file)) ParseCustom(YamlStore.ReadAllLines(file), state);
+                if (File.Exists(file))
+                {
+                    RawYaml raw = RawYaml.Parse(File.ReadAllText(file));
+                    List<string> inner = ManagedBlocks.InnerLines(raw.Lines, ManagedBlocks.TuningBeginMarker, ManagedBlocks.TuningEndMarker);
+                    if (inner != null) ParseCustom(inner, state);
+                }
             }
             catch { }
             return state;
         }
 
-        /// <summary>只读取 custom 中已经显式写入的开关（供编码向导在重写托管块时保留原设置）。</summary>
+        /// <summary>读取给定的托管块内部行（不含标记行）里已经显式写入的设置；供编码向导重写托管块时保留原设置。</summary>
         public static WanxiangTuningState FromCustomLines(IList<string> lines)
         {
             WanxiangTuningState state = new WanxiangTuningState();

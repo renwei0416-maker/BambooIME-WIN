@@ -64,8 +64,14 @@ namespace BambooIME
 
         public static void CopyTree(string source, string dest, Action<int, int> progress)
         {
+            CopyTree(source, dest, progress, false);
+        }
+
+        /// <summary>复制方案目录树。skipTopBuild 为 true 时忽略顶层 build 目录（自动备份不包含编译产物）。</summary>
+        public static void CopyTree(string source, string dest, Action<int, int> progress, bool skipTopBuild)
+        {
             List<string> files = new List<string>();
-            CollectFiles(source, files, true);
+            CollectFiles(source, files, true, skipTopBuild);
             Directory.CreateDirectory(dest);
             for (int i = 0; i < files.Count; i++)
             {
@@ -78,30 +84,75 @@ namespace BambooIME
             }
         }
 
-        private static void CollectFiles(string dir, List<string> files, bool skipBackupsAndStaging)
+        private static void CollectFiles(string dir, List<string> files, bool skipBackupsAndStaging, bool skipTopBuild = false, bool top = true)
         {
             if (!Directory.Exists(dir)) return;
             foreach (string sub in Directory.GetDirectories(dir))
             {
                 string name = Path.GetFileName(sub);
                 if (skipBackupsAndStaging && (name.StartsWith(".backup-") || name == StagingDirName)) continue;
-                CollectFiles(sub, files, skipBackupsAndStaging);
+                if (top && skipTopBuild && string.Equals(name, "build", StringComparison.OrdinalIgnoreCase)) continue;
+                CollectFiles(sub, files, skipBackupsAndStaging, skipTopBuild, false);
             }
-            files.AddRange(Directory.GetFiles(dir));
+            foreach (string file in Directory.GetFiles(dir))
+            {
+                // 备份标记只描述备份目录本身，不是方案内容；复制与恢复方案时都不带走。
+                if (string.Equals(Path.GetFileName(file), DataRetention.BackupMarkerName, StringComparison.OrdinalIgnoreCase)) continue;
+                files.Add(file);
+            }
         }
 
         public string Backup()
         {
+            return Backup(null, false);
+        }
+
+        /// <summary>
+        /// 备份当前方案。reason 写入备份目录 .bamboo-backup.json 的 reason 字段；
+        /// manual 为 true 表示用户手动“立即备份”：包含 build 目录，且不会被自动清理。
+        /// 自动备份排除顶层 build 目录。
+        /// </summary>
+        public string Backup(string reason, bool manual = false)
+        {
+            return Backup(reason, manual, true);
+        }
+
+        /// <summary>prune 为 false 时不清理旧备份：恢复流程要先备份当前状态，再读取作为恢复来源的备份目录，
+        /// 期间不能把来源备份当成“较旧的自动备份”删掉。</summary>
+        public string Backup(string reason, bool manual, bool prune)
+        {
             if (!Directory.Exists(packageDir)) return null;
             List<string> files = new List<string>();
-            CollectFiles(packageDir, files, true);
+            CollectFiles(packageDir, files, true, !manual);
             if (files.Count == 0) return null;
             string baseName = ".backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            string dir = Path.Combine(packageDir, baseName);
-            int suffix = 1;
-            while (Directory.Exists(dir)) dir = Path.Combine(packageDir, baseName + "-" + (suffix++));
-            CopyTree(packageDir, dir, null);
+            // 同一秒内的备份按后缀递增命名；旧后缀目录仍存在时不复用无后缀名字，
+            // 保证按名称降序排列就是创建顺序（自动清理按名称保留最新一份）。
+            int maxSuffix = -1;
+            try
+            {
+                foreach (string existing in Directory.GetDirectories(packageDir, baseName + "*"))
+                {
+                    string name = Path.GetFileName(existing);
+                    if (name == baseName) { if (maxSuffix < 0) maxSuffix = 0; continue; }
+                    if (!name.StartsWith(baseName + "-", StringComparison.Ordinal)) continue;
+                    int n;
+                    if (int.TryParse(name.Substring(baseName.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out n) && n > maxSuffix) maxSuffix = n;
+                }
+            }
+            catch { }
+            string dir = maxSuffix < 0
+                ? Path.Combine(packageDir, baseName)
+                : Path.Combine(packageDir, baseName + "-" + (maxSuffix + 1).ToString(CultureInfo.InvariantCulture));
+            CopyTree(packageDir, dir, null, !manual);
             backupDir = dir;
+            DataRetention.WriteBackupMarker(dir, manual ? DataRetention.BackupKindManual : DataRetention.BackupKindAuto,
+                string.IsNullOrEmpty(reason) ? (manual ? "manual" : "auto") : reason);
+            if (prune)
+            {
+                try { DataRetention.PruneSchemeBackups(packageDir); } catch { }
+                try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
+            }
             return dir;
         }
 
@@ -376,6 +427,7 @@ namespace BambooIME
                 {
                     foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
                     {
+                        if (string.Equals(Path.GetFileName(file), DataRetention.BackupMarkerName, StringComparison.OrdinalIgnoreCase)) continue;
                         b.FileCount++;
                         b.Bytes += new FileInfo(file).Length;
                     }
@@ -401,8 +453,21 @@ namespace BambooIME
         {
             Validate(packageDir, backupDir);
             SchemeApplier applier = new SchemeApplier(packageDir);
-            string before = applier.Backup();
+            // 先备份当前状态但不清理旧备份：来源备份若没有手动标记，清理会把“较旧的自动备份”删掉。
+            string before = applier.Backup("restore-before", false, false);
             SchemeApplier.CopyTree(backupDir, packageDir, null);
+            // 备份内容不含 build 时，恢复后删除当前 build，避免残留与新内容不匹配的编译产物。
+            try
+            {
+                if (!Directory.Exists(Path.Combine(backupDir, "build")))
+                {
+                    string build = Path.Combine(packageDir, "build");
+                    if (Directory.Exists(build)) Directory.Delete(build, true);
+                }
+            }
+            catch { }
+            // 恢复完成后再按保留策略清理：此时 restore-before 是最新的自动备份，旧的自动备份可删。
+            try { DataRetention.PruneSchemeBackups(packageDir); } catch { }
             return before;
         }
 

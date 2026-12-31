@@ -10,6 +10,7 @@ namespace BambooIME
     public class ToolResult
     {
         public bool Ok;
+        public bool NeedsSetup;
         public int ExitCode = -1;
         public string Output = "";
         public string Error = "";
@@ -34,6 +35,7 @@ namespace BambooIME
             }
             try
             {
+                DataStore.SyncNativeSelection();
                 ProcessStartInfo info = new ProcessStartInfo(exe, arguments);
                 info.WorkingDirectory = DataStore.InstallDir;
                 info.UseShellExecute = false;
@@ -189,19 +191,34 @@ namespace BambooIME
 
         public static void StartServer()
         {
+            StartServer(false);
+        }
+
+        /// <summary>Start only a real profile. Wizard/installer callers use skipAutoDeploy after
+        /// their own explicit deployment so the server's Rime maintenance cannot build a second time.</summary>
+        public static void StartServer(bool skipAutoDeploy)
+        {
             string exe = Path.Combine(DataStore.InstallDir, "WeaselServer.exe");
             if (!File.Exists(exe)) return;
+            string active = DataStore.GetActiveProfile(DataStore.LoadState());
+            if (!InstallBootstrap.IsUsableProfile(active))
+            {
+                DataStore.Log("start server refused: active profile is not usable: " + active);
+                return;
+            }
             try
             {
+                DataStore.SyncNativeSelection();
                 ProcessStartInfo info = new ProcessStartInfo(exe, "");
                 info.WorkingDirectory = DataStore.InstallDir;
                 info.UseShellExecute = false;
                 info.CreateNoWindow = true;
+                if (skipAutoDeploy)
+                    info.EnvironmentVariables["BAMBOOIME_SKIP_AUTO_DEPLOY"] = "1";
                 if (DataStore.HasRootOverride)
                 {
                     info.EnvironmentVariables["BAMBOOIME_ROOT"] = DataStore.Root;
-                    info.EnvironmentVariables["BAMBOOIME_ACTIVE_PROFILE"] =
-                        DataStore.GetActiveProfile(DataStore.LoadState());
+                    info.EnvironmentVariables["BAMBOOIME_ACTIVE_PROFILE"] = active;
                 }
                 Process.Start(info);
             }
@@ -303,11 +320,17 @@ namespace BambooIME
             ToolResult result = ApplyPatch(lines, "weasel");
             if (!result.Ok)
             {
+                string restoreNote = "";
                 if (backupPath != null)
                 {
-                    try { File.Copy(backupPath, weaselCustom, true); } catch { }
+                    bool restored = false;
+                    try { File.Copy(backupPath, weaselCustom, true); restored = true; }
+                    catch { }
+                    // 回滚成功则临时备份已无用途，删除；恢复失败时保留备份供人工抢救。
+                    if (restored) DataRetention.TryDeleteFile(backupPath);
+                    else restoreNote = "；旧配置恢复失败，备份保留在：" + backupPath;
                 }
-                result.Error = "主题写入失败：" + result.ToMessage();
+                result.Error = "主题写入失败：" + result.ToMessage() + restoreNote;
                 return result;
             }
             if (makeActive)
@@ -315,6 +338,7 @@ namespace BambooIME
                 state["active_theme"] = theme.Id;
                 DataStore.SaveState(state);
             }
+            if (backupPath != null) DataRetention.TryDeleteFile(backupPath);
             return result;
         }
 
@@ -335,25 +359,34 @@ namespace BambooIME
         {
             ToolResult result = new ToolResult();
             string dir = Path.Combine(DataStore.Root, profileId);
-            if (!Directory.Exists(dir)) { result.Error = "方案不存在：" + profileId; return result; }
+            if (!InstallBootstrap.IsUsableProfile(profileId)) { result.Error = "方案不存在或没有可用的 *.schema.yaml：" + profileId; return result; }
             Dictionary<string, object> state = DataStore.LoadState();
             bool wasRunning = IsServerRunning();
-            StopServer();
+            ToolResult stopped = StopServer();
+            if (IsServerRunning())
+            {
+                result.Error = "无法确认输入法服务已停止，未切换方案、未部署：" + stopped.ToMessage();
+                return result;
+            }
+            string previous = DataStore.GetActiveProfile(state);
             if (!DataStore.HasRootOverride) RegistryValue.Set("BambooActiveProfile", profileId);
             state["active_profile"] = profileId;
             DataStore.SaveState(state);
-            StartServer();
-            Thread.Sleep(1400);
             result = Deploy();
             if (!result.Ok)
             {
-                Thread.Sleep(2500);
-                result = Deploy();
+                // Never retry a failed deploy automatically. Put the previous selection back while
+                // the service is still stopped; only a usable previous profile may be resumed.
+                Dictionary<string, object> rollback = DataStore.LoadState();
+                rollback["active_profile"] = previous;
+                try { DataStore.SaveState(rollback); } catch { }
+                if (!DataStore.HasRootOverride) RegistryValue.Set("BambooActiveProfile", previous);
+                if (wasRunning && InstallBootstrap.IsUsableProfile(previous)) StartServer();
+                return result;
             }
-            if (!result.Ok && !wasRunning)
-            {
-                try { StopServer(); } catch { }
-            }
+            // One explicit deploy has completed while the service was stopped. Start afterwards;
+            // the skip flag prevents Rime's automatic maintenance from launching a second build.
+            StartServer(true);
             return result;
         }
 

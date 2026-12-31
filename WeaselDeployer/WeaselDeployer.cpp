@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include <WeaselUtility.h>
 #include <fstream>
+#include <iostream>
 #include <vector>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
@@ -95,8 +96,6 @@ int wmain(int argc, wchar_t* argv[]) {
   hRes = _Module.Init(NULL, hInstance);
   ATLASSERT(SUCCEEDED(hRes));
 
-  CreateDirectory(WeaselUserDataPath().c_str(), NULL);
-
   int ret = 0;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"BambooIMEDeployerExclusiveMutex");
   if (!hMutex) {
@@ -125,6 +124,17 @@ static int Run(int argc, wchar_t* argv[]) {
   if (args.size() == 1 &&
       (IsOption(args.front(), L"/?") || IsOption(args.front(), L"/help"))) {
     return ShowHelp();
+  }
+
+  // Configurator's constructor creates custom YAML files. Never construct it for a
+  // missing/invalid active profile: Rime would otherwise install shared stock defaults
+  // into an empty directory and report a spurious deployment failure.
+  if (!IsWeaselUserDataUsable()) {
+    std::wcerr << L"BambooIME: the active user profile is missing or has no "
+                  L"*.schema.yaml; refusing to create or deploy it."
+               << std::endl;
+    LOG(ERROR) << "active user profile is missing or has no schema; refusing to deploy";
+    return 2;
   }
 
   Configurator configurator;

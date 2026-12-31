@@ -16,10 +16,10 @@ BambooIME 的设置中心、安装器、品牌资源和预装数据包含或依�
    许可证：Boost Software License 1.0
    来源：https://www.boost.org/
 
-4. 万象拼音 wanxiang-base（预装方案，版本 18.4.2）
-   来源：amzxyz/rime-wanxiang 的 v18.4.2 官方基础版（经 CNB 发布线路下载，rime-wanxiang-base.zip，SHA-256 dfbb2b0659395384d3c5626dd558ae7634716b01b2f1e55d5661b40e8cf36b5e）。
-   许可证：CC BY 4.0。作者与许可信息见安装目录 seed\profiles\wanxiang-base\README.md。
-   方案文件、词典与配套数据按其上游许可分发；BambooIME 仅新增 bamboo-package.json 元数据并打包。
+4. 万象拼音 Bamboo_wanxiang 0.3.0（内置方案快照）
+   来源：amzxyz/rime-wanxiang 及 Bamboo_wanxiang 适配内容，以安装目录 seed\wanxiang\Bamboo_wanxiang-0.3.0.zip 内的原始快照分发；Base 与 Pro 在本地部署，Pro 的辅助码词库与拆分表也在本地生成。
+   许可证：CC BY 4.0。作者与许可信息见该快照内的 README.md、NOTICE.md 与 LICENSE。
+   方案文件、词典与配套数据按其许可分发，安装器与设置中心不修改快照压缩包内容。
 
 5. 7-Zip（7z.exe、7z.dll）
    许可证：GNU LGPL，另含 unRAR 限制；见安装目录 7-zip-license.txt。
@@ -37,4 +37,4 @@ BambooIME 的设置中心、安装器、品牌资源和预装数据包含或依�
    苍竹图标取自同一作者的 BambooIME Android 项目，仅用于 BambooIME 品牌标识。
    来源：https://github.com/renwei0416-maker/BambooIME
 
-本文件不是法律意见。再分发或修改本项目时，请同时保留本文件、LICENSE.txt 以及预装方案目录内的原始 README 与许可声明。
+本文件不是法律意见。再分发或修改本项目时，请同时保留本文件、LICENSE.txt 以及内置方案快照内的原始 README 与许可声明。

@@ -910,17 +910,7 @@ namespace BambooIME
                 string dir = VoicePaths.LogsDir;
                 Directory.CreateDirectory(dir);
                 string file = Path.Combine(dir, "voice.log");
-                try
-                {
-                    FileInfo info = new FileInfo(file);
-                    if (info.Exists && info.Length > 512 * 1024)
-                    {
-                        string old = file + ".old";
-                        if (File.Exists(old)) File.Delete(old);
-                        File.Move(file, old);
-                    }
-                }
-                catch { }
+                DataRetention.RotateLog(file);
                 File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + line + Environment.NewLine, Encoding.UTF8);
             }
             catch { }

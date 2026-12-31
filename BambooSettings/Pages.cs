@@ -356,6 +356,13 @@ namespace BambooIME
             finally { flowBusy.Remove(card); }
         }
 
+        /// <summary>按当前文本重新计算已登记卡片的高度与行距；只改文字、不重建卡片时调用。</summary>
+        protected void ReflowCards()
+        {
+            List<Control> cards = new List<Control>(flowCards.Keys);
+            foreach (Control card in cards) RelayoutFlow(card);
+        }
+
         protected Button AddButton(Control parent, Button button, int x, int y, int width, int height = 36)
         {
             button.Location = new Point(x, y);

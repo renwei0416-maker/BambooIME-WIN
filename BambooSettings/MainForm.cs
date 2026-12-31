@@ -438,9 +438,6 @@ namespace BambooIME
             catch { reloadPending = false; }
         }
 
-        /// <summary>由方案页发起的一次性请求：打开向导并进入万象 Pro 的显式更新流程。</summary>
-        public bool WanxiangProUpdateRequested;
-
         /// <summary>重载当前页面后恢复同一页面的纵向滚动位置，用于只改变页内展开状态的刷新。</summary>
         public void RequestReloadKeepScroll()
         {

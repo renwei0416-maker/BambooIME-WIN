@@ -16,7 +16,6 @@ namespace BambooIME
         private Timer _modelTimer;
         private string _modelTarget;
         private string _lastModelRender = "";
-        private Label _updateStatus;
 
         public WanxiangPage(MainForm form) : base(form)
         {
@@ -28,12 +27,13 @@ namespace BambooIME
                 CardPanel none = NewCard(140);
                 AddLabel(none, "没有找到当前输入方案", 13f, true, P.Text, 24, 24);
                 AddWrap(none, "请先在“方案管理”页面导入或启用一个方案。", 9.5f, false, P.Muted, 24, 64, 560);
+                AutoFlowAll();
                 return;
             }
             if (_info.Id != DataStore.DefaultProfile)
             {
                 CardPanel notice = NewCard(86);
-                AddWrap(notice, "当前启用的是“" + _info.Name + "”，不是预装的 wanxiang-base。以下调节作用于当前启用方案。", 9.5f, false, P.Muted, 24, 22, 580);
+                AddWrap(notice, "当前启用的是“" + _info.Name + "”。以下调节作用于当前启用方案；万象模型仅对万象方案开放。", 9.5f, false, P.Muted, 24, 22, 580);
             }
 
             CardPanel about = NewCard(174);
@@ -57,7 +57,10 @@ namespace BambooIME
             openFolder.Click += delegate { RimeBridge.OpenFolder(_info.DirectoryPath); };
             wizard.Click += delegate { Form.Navigate(2); };
 
-            BuildUpdateCard();
+            if (_info.Id == WanxiangCatalog.BaseId || _info.Id == WanxiangCatalog.ProId)
+            {
+                BuildExtrasCard();
+            }
 
             // ── 万象模型（n16k）───────────────────────────────────────
             // 模型跟着当前启用的方案包走：只有 wanxiang-base / wanxiang-pro 使用万象 LTS 语法模型，
@@ -203,58 +206,48 @@ namespace BambooIME
             };
 
             CardPanel note = NewCard(110);
-            AddWrap(note, "预装 wanxiang-base 来自万象拼音官方 v18.4.2 基础版（经 CNB 下载）；来源与许可见方案目录中的 bamboo-package.json 及原始文件。主题定义与迁移数据保存在同一个 BambooIME 数据根。", 9f, false, P.Muted, 24, 22, 580);
+            AddWrap(note, "万象 Base 与 Pro 由安装包内置的 Bamboo_wanxiang 方案快照在本地部署或生成，Pro 的辅助码词库与拆分表也在本地写入。来源与许可见方案目录中的 NOTICE 及原始文件。主题定义与迁移数据保存在同一个 BambooIME 数据根。", 9f, false, P.Muted, 24, 22, 580);
+            AutoFlowAll();
         }
 
-        private void BuildUpdateCard()
+        private void BuildExtrasCard()
         {
-            string bundled = Path.Combine(DataStore.InstallDir, "seed", "profiles", WanxiangCatalog.BaseId);
-            WanxiangUpdateInfo info = WanxiangUpdates.Check(_info.Id, _info.DirectoryPath, bundled);
-            if (info == null) return;
-
-            CardPanel card = NewCard(174);
-            AddLabel(card, "方案包更新", 9.5f, false, P.Muted, 24, 16);
-            string name = info.IsPro ? "万象 Pro" : "万象基础版";
-            AddLabel(card, "发现新版本 " + name + " v" + info.AvailableVersion + "（当前 v" + info.InstalledVersion + "）", 12f, true, P.Text, 24, 38);
-            if (info.IsPro)
-                AddWrap(card, "更新会重新下载 Pro 辅助码包，并优先带入上次保存的选择。写入前会停止竹韵服务、完整备份并校验方案，保留用户词库与自定义配置。", 9f, false, P.Muted, 24, 70, 600);
-            else
-                AddWrap(card, "更新为安装包内置的新版基础方案。更新前会停止竹韵服务、完整备份并校验当前方案；保留 custom、用户词库与个人设置，不改动原版 Rime。", 9f, false, P.Muted, 24, 70, 600);
-            Button action = new AccentButton(P, info.IsPro ? "去更新" : "备份并更新");
-            AddButton(card, action, 24, 118, 160);
-            _updateStatus = AddWrap(card, "", 8.5f, false, P.Muted, 198, 128, 430);
-            action.Click += delegate
+            CardPanel extras = NewCard(186);
+            AddLabel(extras, "下载词库", 12f, true, P.Text, 24, 18);
+            AddWrap(extras, "从 Bamboo_wanxiang 的滚动数据发布获取内置词库（Base 11 份、Pro 实际使用 10 份）、BambooIME 自有词库与 7 份可选扩展词库。仅在点击「更新并部署」时手动下载：先下载暂存并校验大小与完整 SHA-256，再停服务、备份、删除旧词库、复制新文件并部署，失败会自动回滚。只更新当前实际在用的方案；Pro 的 7 份内置派生库与已启用自有词库会按当前辅助码（含自定义）重新生成，t9 不用于 Pro。原始词库与状态保存在本机数据根。", 9f, false, P.Muted, 24, 50, 610);
+            Button manage = new AccentButton(P, "下载词库…");
+            AddButton(extras, manage, 24, 126, 140);
+            Button library = new GhostButton(P, "词库管理…");
+            AddButton(extras, library, 178, 126, 140);
+            AddLabel(extras, "下载词库只负责手动更新；启用哪些词库在「词库管理」中调整。", 8.7f, false, P.Text3, 332, 136);
+            manage.Click += delegate
             {
-                if (info.IsPro)
-                {
-                    Form.WanxiangProUpdateRequested = true;
-                    Form.Navigate(2);
-                    return;
-                }
-                string confirm = "将把 wanxiang-base 从 v" + info.InstalledVersion + " 更新到 v" + info.AvailableVersion + "。\r\n\r\n" +
-                    "更新前会停止竹韵 WeaselServer 与 BambooVoice，等待它们退出后完整备份当前方案并逐一校验；随后替换内置方案文件并重新部署。\r\n\r\n" +
-                    "custom、用户词库与个人设置会保留；原版 Rime 服务不会改动。更新期间输入法会短暂不可用。\r\n\r\n是否继续？";
-                if (MessageBox.Show(Form, confirm, "更新万象基础版", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                WanxiangBaseOutcome outcome = null;
-                WanxiangBaseUpdateFlow flow = new WanxiangBaseUpdateFlow();
-                flow.Status = delegate(string text)
-                {
-                    if (_updateStatus != null && !_updateStatus.IsDisposed) _updateStatus.Text = text;
-                    Application.DoEvents();
-                };
-                RunBusy(Form, delegate { outcome = flow.Update(bundled); });
-                if (outcome != null && outcome.Ok)
-                {
-                    Form.ShowInfo("万象基础版已更新", "已更新到 v" + info.AvailableVersion + " 并完成重新部署。\r\n\r\n更新前的完整备份：" + outcome.BackupDir);
-                    Form.RequestReload();
-                    return;
-                }
-                string message = outcome == null ? "未知错误" : (string.IsNullOrEmpty(outcome.Stage) ? "" : "阶段：" + outcome.Stage + "\r\n") + outcome.Error;
-                if (outcome != null && outcome.Restored) message += "\r\n\r\n已自动恢复更新前的方案包。";
-                if (outcome != null && !string.IsNullOrEmpty(outcome.BackupDir)) message += "\r\n\r\n更新前备份：" + outcome.BackupDir;
-                Form.ShowError("更新万象基础版未完成", message);
-                Form.RequestReload();
+                OpenExtrasDialog();
             };
+            library.Click += delegate
+            {
+                OpenDictManagerDialog();
+            };
+        }
+
+        private void OpenExtrasDialog()
+        {
+            using (WanxiangExtrasDialog dialog = new WanxiangExtrasDialog(Form, _info.Id, _info.DirectoryPath,
+                delegate { return RimeBridge.Deploy(); }))
+            {
+                dialog.ShowDialog(Form);
+                if (dialog.Deployed || dialog.ChangesMade) Form.RequestReload();
+            }
+        }
+
+        private void OpenDictManagerDialog()
+        {
+            using (WanxiangDictManagerDialog dialog = new WanxiangDictManagerDialog(Form, _info.Id, _info.DirectoryPath,
+                delegate { return RimeBridge.Deploy(); }))
+            {
+                dialog.ShowDialog(Form);
+                if (dialog.Deployed || dialog.ChangesMade) Form.RequestReload();
+            }
         }
 
         private void BuildTuningCard(string schemaId)
@@ -262,7 +255,7 @@ namespace BambooIME
             WanxiangTuningState state = WanxiangTuning.Read(_info.DirectoryPath, schemaId);
             CardPanel tuning = NewCard(566);
             AddLabel(tuning, "万象设置", 12f, true, P.Text, 24, 18);
-            AddWrap(tuning, "Android 万象拼音风格的常用开关。写入 " + schemaId + ".custom.yaml 的 patch，只作用于当前方案。", 9.5f, false, P.Muted, 24, 52, 600);
+            AddWrap(tuning, "Android 万象拼音风格的常用开关。只写入 " + schemaId + ".custom.yaml 里 BambooIME 的托管块（块外你自己写的内容不解析、不校验、不修改），只作用于当前方案。", 9.5f, false, P.Muted, 24, 52, 600);
 
             CheckBox autoFreq = TuningCheck("自动调频", state.EnableUserDict, 24, 98);
             autoFreq.Width = 160;
@@ -281,7 +274,7 @@ namespace BambooIME
             AddLabel(tuning, "为不完整编码补全候选词（enable_completion）", 9f, false, P.Muted, 160, 203);
 
             AddLabel(tuning, "模糊音（可多选）", 9.5f, true, P.Text, 24, 240);
-            AddLabel(tuning, "写成 speller/algebra 引用，排在编码与辅助码之前；保留原有双拼与辅助码选择。", 9f, false, P.Muted, 24, 266);
+            AddLabel(tuning, "写成 speller/algebra 引用，排在编码与辅助码之前；只改托管块里的 speller/algebra，原双拼与辅助码选择保留。", 9f, false, P.Muted, 24, 266);
             List<KeyValuePair<CheckBox, string>> fuzzy = new List<KeyValuePair<CheckBox, string>>();
             for (int i = 0; i < WanxiangTuning.FuzzyNames.Length; i++)
             {
@@ -297,7 +290,7 @@ namespace BambooIME
             AddButton(tuning, save, 24, 482, 190);
             Button openPatch = new GhostButton(P, "打开补丁文件");
             AddButton(tuning, openPatch, 226, 482, 170);
-            AddLabel(tuning, "保存前自动备份原补丁；写入后由 WeaselDeployer 重新部署。", 9f, false, P.Muted, 24, 528);
+            AddLabel(tuning, "保存前自动备份原补丁；只改托管块，块外原样保留；写入后由 WeaselDeployer 重新部署。", 9f, false, P.Muted, 24, 528);
 
             save.Click += delegate
             {
@@ -431,6 +424,7 @@ namespace BambooIME
                 _btnModelDownload.Enabled = false;
                 _btnModelCancel.Enabled = false;
                 _btnModelDelete.Enabled = false;
+                ReflowCards();
                 return;
             }
 
@@ -503,6 +497,7 @@ namespace BambooIME
                 _btnModelDownload.Text = "下载万象模型";
                 _btnModelDelete.Enabled = false;
             }
+            ReflowCards();
         }
 
         protected override void Dispose(bool disposing)

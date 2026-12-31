@@ -244,22 +244,25 @@ namespace BambooIME
             return -1;
         }
 
-        /// <summary>读出 &lt;schemaId&gt;.custom.yaml 顶层 patch 块内的 switches/@N/reset 覆盖。</summary>
+        /// <summary>读出 &lt;schemaId&gt;.custom.yaml 托管块内的 switches/@N/reset 覆盖；块外用户区不读。</summary>
         public static Dictionary<int, int> ReadCustomOverrides(string profileDir, string schemaId)
         {
             Dictionary<int, int> result = new Dictionary<int, int>();
             if (string.IsNullOrEmpty(profileDir) || string.IsNullOrEmpty(schemaId)) return result;
             string file = Path.Combine(profileDir, schemaId + ".custom.yaml");
             if (!File.Exists(file)) return result;
-            string[] lines;
-            try { lines = YamlStore.ReadAllLines(file); } catch { return result; }
-            int patch = FindKeyAt(lines, 0, lines.Length, "patch");
-            if (patch < 0) return result;
-            int end = YamlStore.SectionEnd(lines, patch, 0);
-            Regex rx = new Regex(@"^\s*(?:[""'])?switches/@(\d+)/reset[""']?\s*:\s*[""']?(-?\d+)");
-            for (int i = patch + 1; i < end; i++)
+            List<string> inner;
+            try
             {
-                Match m = rx.Match(lines[i] ?? "");
+                RawYaml raw = RawYaml.Parse(File.ReadAllText(file));
+                inner = ManagedBlocks.InnerLines(raw.Lines, ManagedBlocks.TuningBeginMarker, ManagedBlocks.TuningEndMarker);
+            }
+            catch { return result; }
+            if (inner == null) return result;
+            Regex rx = new Regex(@"^\s*(?:[""'])?switches/@(\d+)/reset[""']?\s*:\s*[""']?(-?\d+)");
+            foreach (string line in inner)
+            {
+                Match m = rx.Match(line ?? "");
                 if (!m.Success) continue;
                 int idx, val;
                 if (!int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out idx)) continue;
@@ -270,8 +273,8 @@ namespace BambooIME
         }
 
         /// <summary>
-        /// 把某个开关的默认状态写入 &lt;schemaId&gt;.custom.yaml 的 patch: 块（switches/@N/reset: value）。
-        /// 保留文件中其它补丁与注释，修改前把原文件备份为 .bak-时间戳；成功时返回 true 并再读一次核对。
+        /// 把某个开关的默认状态写入 &lt;schemaId&gt;.custom.yaml 托管块内的 switches/@N/reset 键。
+        /// 块外（用户区）不读、不校验、不改写；修改前把原文件备份为 .bak-时间戳；写后重读核对我们自己的写入。
         /// </summary>
         public static bool SaveReset(string profileDir, string schemaId, int index, int newReset, out string backupPath, out string error)
         {
@@ -288,58 +291,16 @@ namespace BambooIME
                 return false;
             }
             string file = Path.Combine(profileDir, schemaId + ".custom.yaml");
-            List<string> lines = new List<string>();
-            try { if (File.Exists(file)) lines = new List<string>(YamlStore.ReadAllLines(file)); }
+            string text = "";
+            try { if (File.Exists(file)) text = File.ReadAllText(file); }
             catch (Exception ex) { error = "读取 " + file + " 失败：" + ex.Message; return false; }
+            PatchBlockEditor editor = PatchBlockEditor.Open(text, ManagedBlocks.TuningBeginMarker, ManagedBlocks.TuningEndMarker, out error);
+            if (editor == null) return false;
 
-            int patch = FindPatchLine(lines);
-            if (patch < 0)
-            {
-                if (lines.Count > 0 && lines[lines.Count - 1].Trim().Length > 0) lines.Add("");
-                lines.Add("patch:");
-                patch = lines.Count - 1;
-            }
-            else
-            {
-                string after = TrimComment(lines[patch].Substring(lines[patch].IndexOf(':') + 1)).Trim();
-                if (after.Length > 0)
-                {
-                    if (after == "{}") lines[patch] = "patch:";
-                    else { error = "现有 " + schemaId + ".custom.yaml 的 patch 使用了行内写法，无法安全插入；请改成块写法后再试"; return false; }
-                }
-            }
-            int patchEnd = YamlStore.SectionEnd(lines, patch, 0);
-            int childIndent = -1;
-            for (int i = patch + 1; i < patchEnd; i++)
-            {
-                string t = (lines[i] ?? "").Trim();
-                if (t.Length == 0 || t.StartsWith("#")) continue;
-                childIndent = YamlStore.Indent(lines[i]);
-                break;
-            }
-            if (childIndent <= 0) childIndent = 2;
-
-            Regex key = new Regex(@"^(\s*)(?:[""'])?switches/@(\d+)/reset[""']?\s*:\s*(.*)$");
-            int found = -1;
-            List<int> duplicates = new List<int>();
-            for (int i = patch + 1; i < patchEnd; i++)
-            {
-                Match m = key.Match(lines[i] ?? "");
-                if (!m.Success) continue;
-                int idx;
-                if (!int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out idx) || idx != index) continue;
-                if (found < 0) found = i; else duplicates.Add(i);
-            }
-            string newLine = new string(' ', childIndent) + "switches/@" + index.ToString(CultureInfo.InvariantCulture) + "/reset: " + newReset.ToString(CultureInfo.InvariantCulture);
-            if (found >= 0) lines[found] = newLine;
-            else
-            {
-                int insertAt = patchEnd;
-                while (insertAt - 1 > patch && (lines[insertAt - 1] ?? "").Trim().Length == 0) insertAt--;
-                lines.Insert(insertAt, newLine);
-                for (int i = 0; i < duplicates.Count; i++) duplicates[i]++; // 插入点在重复项之后时位置后移
-            }
-            for (int i = duplicates.Count - 1; i >= 0; i--) lines.RemoveAt(duplicates[i]);
+            string key = "switches/@" + index.ToString(CultureInfo.InvariantCulture) + "/reset";
+            List<PatchKeySpec> specs = new List<PatchKeySpec>();
+            specs.Add(new PatchKeySpec(key, newReset.ToString(CultureInfo.InvariantCulture), null));
+            if (!editor.Apply(specs, null, out error)) return false;
 
             try
             {
@@ -352,32 +313,18 @@ namespace BambooIME
                     while (File.Exists(backupPath)) backupPath = baseName + "-" + (n++).ToString(CultureInfo.InvariantCulture);
                     File.Copy(file, backupPath, false);
                 }
-                YamlStore.WriteLines(file, lines);
             }
-            catch (Exception ex) { error = "写入 " + file + " 失败：" + ex.Message; return false; }
+            catch (Exception ex) { backupPath = null; error = "备份 " + file + " 失败：" + ex.Message; return false; }
+            if (!ManagedBlocks.WriteAtomic(file, editor.CurrentText(), out error)) return false;
 
             SchemaSwitchDef check = null;
             foreach (SchemaSwitchDef def in Read(profileDir, schemaId)) if (def.Index == index) { check = def; break; }
             if (check == null || check.Reset != newReset)
             {
-                error = "已写入 " + schemaId + ".custom.yaml，但重新读取时 switches/@" + index + "/reset 不是 " + newReset + "（可能已有其它同名键或补丁未被识别）";
+                error = "已写入 " + schemaId + ".custom.yaml，但重新读取时 switches/@" + index + "/reset 不是 " + newReset;
                 return false;
             }
             return true;
-        }
-
-        /// <summary>在顶层（无缩进）找 patch: 行；也接受 patch: # 注释、patch: {}。</summary>
-        private static int FindPatchLine(IList<string> lines)
-        {
-            Regex rx = new Regex(@"^[""']?patch[""']?\s*:\s*(?:#.*)?$");
-            Regex rxEmpty = new Regex(@"^[""']?patch[""']?\s*:\s*\{\s*\}\s*(?:#.*)?$");
-            for (int i = 0; i < lines.Count; i++)
-            {
-                string line = (lines[i] ?? "").TrimEnd();
-                if (line.Length == 0 || char.IsWhiteSpace(line[0])) continue;
-                if (rx.IsMatch(line) || rxEmpty.IsMatch(line)) return i;
-            }
-            return -1;
         }
 
         /// <summary>写入开关默认状态并调用 WeaselDeployer 重新部署；error 非空表示写入阶段就失败。</summary>

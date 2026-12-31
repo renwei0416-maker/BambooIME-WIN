@@ -152,6 +152,8 @@ namespace BambooIME
                 info.Reason = "主词库名不是有效的文件名：" + info.DictionaryName;
                 return info;
             }
+            // 万象受管主方案已把 translator.dictionary 指向 bamboo：词库管理读写 bamboo.dict.yaml（导入到其 import_tables）。
+            if (WanxiangMount.IsMounted(profileDir, schemaId)) info.DictionaryName = WanxiangMount.DictName;
             info.DictFilePath = Path.Combine(profileDir, info.DictionaryName + ".dict.yaml");
             if (!File.Exists(info.DictFilePath)) { info.Reason = "主词库文件 " + info.DictionaryName + ".dict.yaml 不存在。"; return info; }
             string dictText = ReadText(info.DictFilePath);
@@ -407,6 +409,7 @@ namespace BambooIME
             Directory.CreateDirectory(dir);
             string target = Path.Combine(dir, Path.GetFileName(dictFile));
             File.Copy(dictFile, target, true);
+            try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
             return target;
         }
 
@@ -677,6 +680,7 @@ namespace BambooIME
                 string file = Path.Combine(dir, name + ".userdb.tsv");
                 ToolResult r = ExportUserDict(name, file);
                 if (!r.Ok || !File.Exists(file)) { error = r.ToMessage(); return null; }
+                try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
                 return file;
             }
             catch (Exception ex) { error = ex.Message; return null; }

@@ -370,6 +370,13 @@ std::wstring WeaselTSF::_GetRootDir() {
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   std::wstring dir{};
   switch (wID) {
+    case ID_WEASELTRAY_SETTINGS:
+      // Settings must be reachable even when the input service is stopped. Do
+      // not wait for WeaselServer when the user opens it from the language bar.
+      RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot",
+                        dir);
+      OpenSettingsPage(dir, 0, GetLangBarMenuLang(get_language_id()));
+      break;
     case ID_WEASELTRAY_TOGGLE_INPUT_MODE:
       if (_pLangBarButton) _pLangBarButton->ToggleInputMode();
       break;

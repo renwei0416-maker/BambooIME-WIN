@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("BambooIME")]
 [assembly: AssemblyProduct("BambooIME 苍竹输入法")]
 [assembly: AssemblyCopyright("Copyright © BambooIME contributors; Rime/Weasel © Rime contributors (GPLv3)")]
-[assembly: AssemblyVersion("0.0.5.0")]
-[assembly: AssemblyFileVersion("0.0.5.0")]
+[assembly: AssemblyVersion("0.0.6.0")]
+[assembly: AssemblyFileVersion("0.0.6.0")]
 
 namespace BambooIME
 {
@@ -82,17 +82,21 @@ namespace BambooIME
             {
                 try
                 {
-                    List<string> log = DataStore.EnsureInit();
-                    Dictionary<string, object> state = DataStore.LoadState();
-                    ToolResult result = ThemeStudio.Initialize(state);
-                    DataStore.Log("init: " + string.Join("; ", log.ToArray()) + "; theme => " + (result.Ok ? "OK " + result.Output : "FAIL " + result.ToMessage()));
-                    try
+                    ToolResult result = InstallBootstrap.Run();
+                    if (result.Ok) DataStore.SyncNativeSelection();
+                    DataStore.Log("init: " + (result.Ok ? "OK " : (result.NeedsSetup ? "NEED-SETUP " : "FAIL ")) + result.ToMessage());
+                    if (!DataStore.HasRootOverride)
                     {
-                        UpdateScheduleResult schedule = UpdateSchedule.Apply(UpdatePreferences.IsAutoCheckEnabled(state));
-                        DataStore.Log("init update schedule: " + (schedule.Ok ? "OK " : "FAIL ") + schedule.Message);
+                        try
+                        {
+                            Dictionary<string, object> state = DataStore.LoadState();
+                            UpdateScheduleResult schedule = UpdateSchedule.Apply(UpdatePreferences.IsAutoCheckEnabled(state));
+                            DataStore.Log("init update schedule: " + (schedule.Ok ? "OK " : "FAIL ") + schedule.Message);
+                        }
+                        catch (Exception ex) { DataStore.Log("init update schedule failed: " + ex.Message); }
                     }
-                    catch (Exception ex) { DataStore.Log("init update schedule failed: " + ex.Message); }
-                    return result.Ok ? 0 : 2;
+                    if (result.Ok) return 0;
+                    return result.NeedsSetup ? InstallBootstrap.NeedsSetupExitCode : 2;
                 }
                 catch (Exception ex)
                 {

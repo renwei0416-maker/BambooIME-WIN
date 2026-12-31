@@ -751,7 +751,7 @@ namespace BambooIME
             }
             list.EndUpdate();
             if (list.Items.Count > 0) list.SelectedIndex = 0;
-            lblStatus.Text = backups.Count == 0 ? "还没有备份。点击“立即备份”可把当前方案目录完整保存一份。" : "共 " + backups.Count + " 个备份；被恢复的备份会保留。";
+            lblStatus.Text = backups.Count == 0 ? "还没有备份。点击“立即备份”可把当前方案目录完整保存一份（手动备份不会被自动清理）。" : "共 " + backups.Count + " 个备份；被恢复的备份会保留。";
             UpdateButtons();
         }
 
@@ -760,7 +760,7 @@ namespace BambooIME
             string made = null;
             string error = null;
             Cursor previous = Cursor; Cursor = Cursors.WaitCursor;
-            try { Application.DoEvents(); made = new SchemeApplier(packageDir).Backup(); }
+            try { Application.DoEvents(); made = new SchemeApplier(packageDir).Backup("manual", true); }
             catch (Exception ex) { error = ex.Message; }
             finally { Cursor = previous; }
             if (error != null) { MessageBox.Show(this, "备份失败：" + error, "立即备份", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }

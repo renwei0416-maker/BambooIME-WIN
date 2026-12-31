@@ -38,16 +38,18 @@ namespace BambooIME
             catch { return null; }
         }
 
-        public static void Set(string name, string value)
+        public static bool Set(string name, string value)
         {
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(KeyPath))
                 {
-                    if (key != null) key.SetValue(name, value ?? "", RegistryValueKind.String);
+                    if (key == null) return false;
+                    key.SetValue(name, value ?? "", RegistryValueKind.String);
+                    return true;
                 }
             }
-            catch { }
+            catch { return false; }
         }
     }
 
@@ -146,6 +148,21 @@ namespace BambooIME
             return JsonUtil.Str(state, "active_profile", DefaultProfile);
         }
 
+        /// <summary>
+        /// The native service and language bar read this registry pair. Keep it in step with
+        /// the C# state after every save and before launching a native helper; isolated runs
+        /// with BAMBOOIME_ROOT never read or write the real registry.
+        /// </summary>
+        public static bool SyncNativeSelection(Dictionary<string, object> state = null)
+        {
+            if (HasRootOverride) return true;
+            if (state == null) state = LoadState();
+            bool rootOk = RegistryValue.Set("BambooRoot", Root);
+            bool activeOk = RegistryValue.Set("BambooActiveProfile", GetActiveProfile(state));
+            if (!rootOk || !activeOk) Log("同步原生方案注册表失败（BambooRoot / BambooActiveProfile）。");
+            return rootOk && activeOk;
+        }
+
         public static string GetActiveTheme(Dictionary<string, object> state)
         {
             return JsonUtil.Str(state, "active_theme", DefaultTheme);
@@ -204,26 +221,37 @@ namespace BambooIME
         {
             Directory.CreateDirectory(InternalDir);
             Directory.CreateDirectory(BackupsDir);
+            string serialized = JsonUtil.Serialize(state);
+            string oldText = null;
+            try { if (File.Exists(StatePath)) oldText = File.ReadAllText(StatePath, Encoding.UTF8); }
+            catch { }
+            // 状态文件内容没变时不产生新的快照（旧版每次保存都会复制一份）。
             try
             {
-                if (File.Exists(StatePath))
+                if (oldText != null && !string.Equals(oldText, serialized, StringComparison.Ordinal))
                 {
-                    string backup = Path.Combine(BackupsDir, "bamboo-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".json");
-                    File.Copy(StatePath, backup, true);
+                    bool duplicate = false;
+                    FileInfo[] existing = new DirectoryInfo(BackupsDir).GetFiles("bamboo-*.json");
+                    Array.Sort(existing, (a, b) => string.CompareOrdinal(b.Name, a.Name));
+                    if (existing.Length > 0)
+                    {
+                        try { duplicate = string.Equals(File.ReadAllText(existing[0].FullName, Encoding.UTF8), oldText, StringComparison.Ordinal); }
+                        catch { }
+                    }
+                    if (!duplicate)
+                    {
+                        string backup = Path.Combine(BackupsDir, "bamboo-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".json");
+                        File.Copy(StatePath, backup, true);
+                    }
                 }
             }
             catch { }
             string temp = StatePath + ".tmp";
-            File.WriteAllText(temp, JsonUtil.Serialize(state), new UTF8Encoding(false));
+            File.WriteAllText(temp, serialized, new UTF8Encoding(false));
             if (File.Exists(StatePath)) File.Replace(temp, StatePath, null);
             else File.Move(temp, StatePath);
-            try
-            {
-                FileInfo[] backups = new DirectoryInfo(BackupsDir).GetFiles("bamboo-*.json");
-                Array.Sort(backups, (a, b) => string.CompareOrdinal(b.Name, a.Name));
-                for (int i = 40; i < backups.Length; i++) backups[i].Delete();
-            }
-            catch { }
+            SyncNativeSelection(state);
+            try { DataRetention.PruneBackups(BackupsDir); } catch { }
         }
 
         public static bool IsReparse(DirectoryInfo dir)
@@ -281,98 +309,33 @@ namespace BambooIME
             return result;
         }
 
+        /// <summary>
+        /// Settings/UI startup only ensures its private folders exist. Releasing a scheme, copying
+        /// packaged themes, choosing a fallback profile and deploying belong exclusively to the
+        /// installer transaction (or to an explicit wizard action), never to a normal app launch.
+        /// In particular, an existing installation with a missing profile is left untouched so the
+        /// native deployer/server guards can refuse it.
+        /// </summary>
         public static List<string> EnsureInit()
         {
             List<string> log = new List<string>();
-            // 只有全新的数据根才自动释放内置方案与主题。旧数据根不因缺少某个目录或方案而重新释放；
-            // 删除过的方案、主题也不在后续启动时被悄悄恢复。升级统一走显式更新并先备份。
-            bool freshRoot = !Directory.Exists(Root);
-            if (!freshRoot)
-            {
-                try { freshRoot = !Directory.EnumerateFileSystemEntries(Root).GetEnumerator().MoveNext(); }
-                catch { freshRoot = false; }
-            }
             Directory.CreateDirectory(Root);
             Directory.CreateDirectory(ThemesDir);
             Directory.CreateDirectory(InternalDir);
             Directory.CreateDirectory(BackupsDir);
             Directory.CreateDirectory(LogsDir);
-            string seed = Path.Combine(InstallDir, "seed");
-            string seedProfiles = Path.Combine(seed, "profiles");
-            if (freshRoot && Directory.Exists(seedProfiles))
-            {
-                foreach (DirectoryInfo dir in new DirectoryInfo(seedProfiles).GetDirectories())
-                {
-                    if (dir.Name.StartsWith(".")) continue;
-                    string target = Path.Combine(Root, dir.Name);
-                    if (Directory.Exists(target)) continue;
-                    CopyDirectory(dir.FullName, target, false);
-                    log.Add("已预装方案：" + dir.Name);
-                }
-            }
-            string seedThemes = Path.Combine(seed, "themes");
-            if (freshRoot && Directory.Exists(seedThemes))
-            {
-                foreach (DirectoryInfo dir in new DirectoryInfo(seedThemes).GetDirectories())
-                {
-                    if (dir.Name.StartsWith(".") || string.Equals(dir.Name, "build", StringComparison.OrdinalIgnoreCase)) continue;
-                    string target = Path.Combine(ThemesDir, dir.Name);
-                    if (Directory.Exists(target)) continue;
-                    CopyDirectory(dir.FullName, target, false);
-                    log.Add("已安装主题：" + dir.Name);
-                }
-                // 新版主题是真源：themes 根目录平铺 <name>.yaml / <name>.custom.yaml，
-                // 编译产物在 themes\build\<name>.yaml。只补缺失文件，不覆盖用户对内置主题的修改。
-                string seedBuild = Path.Combine(seedThemes, "build");
-                foreach (string file in Directory.GetFiles(seedThemes))
-                {
-                    string name = Path.GetFileName(file);
-                    if (name.StartsWith(".")) continue;
-                    if (!name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase)) continue;
-                    string target = Path.Combine(ThemesDir, name);
-                    if (File.Exists(target)) continue;
-                    Directory.CreateDirectory(ThemesDir);
-                    File.Copy(file, target, false);
-                    log.Add("已安装主题源：" + name);
-                    string builtSeed = Path.Combine(seedBuild, name);
-                    if (File.Exists(builtSeed))
-                    {
-                        string builtTarget = Path.Combine(ThemesDir, "build", name);
-                        if (!File.Exists(builtTarget))
-                        {
-                            Directory.CreateDirectory(Path.Combine(ThemesDir, "build"));
-                            File.Copy(builtSeed, builtTarget, false);
-                        }
-                    }
-                }
-            }
-            Dictionary<string, object> state = LoadState();
-            string active = GetActiveProfile(state);
-            if (!Directory.Exists(Path.Combine(Root, active)))
-            {
-                if (Directory.Exists(Path.Combine(Root, DefaultProfile))) active = DefaultProfile;
-                state["active_profile"] = active;
-            }
-            string theme = GetActiveTheme(state);
-            if (ThemeInfo.Find(theme) == null)
-            {
-                theme = DefaultTheme;
-                state["active_theme"] = theme;
-            }
-            SaveState(state);
+            // Keep a previously missing state file recoverable for the UI, but never rewrite or
+            // repair an existing one here (SaveState also creates backups on every write).
+            if (!File.Exists(StatePath)) SaveState(LoadState());
+            SyncNativeSelection(LoadState());
             try
             {
-                // 标记只用于记录“此数据根已初始化”；是否首次释放由上面的 freshRoot 当次判断决定。
-                File.WriteAllText(Path.Combine(InternalDir, "seed-released"), freshRoot ? "seeded\r\n" : "existing\r\n", new UTF8Encoding(false));
+                // 隔离根（BAMBOOIME_ROOT）下不触碰真实的 %LOCALAPPDATA%\BambooIME\updates 下载目录。
+                string installerDir = HasRootOverride ? null : UpdatePaths.DownloadsDir;
+                DataRetention.MaintainOnStartup(Root, installerDir);
             }
-            catch (Exception ex) { log.Add("记录初始化标记失败：" + ex.Message); }
-            if (!HasRootOverride)
-            {
-                RegistryValue.Set("BambooRoot", Root);
-                RegistryValue.Set("BambooActiveProfile", active);
-            }
+            catch { }
             log.Add("BambooIME 数据根：" + Root);
-            log.Add("当前方案：" + active);
             return log;
         }
 
@@ -582,7 +545,9 @@ namespace BambooIME
             try
             {
                 Directory.CreateDirectory(LogsDir);
-                File.AppendAllText(Path.Combine(LogsDir, "settings.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + Environment.NewLine, Encoding.UTF8);
+                string file = Path.Combine(LogsDir, "settings.log");
+                DataRetention.RotateLog(file);
+                File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + Environment.NewLine, Encoding.UTF8);
             }
             catch { }
         }

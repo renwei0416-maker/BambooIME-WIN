@@ -282,6 +282,13 @@ namespace BambooIME
                     outcome.Error = "安装包内置的 base 备份副本与源文件不一致，已中止；现有方案未改动。";
                     return outcome;
                 }
+                outcome.Stage = "准备扩展词库";
+                string extraError;
+                if (!WanxiangExtras.EnsureEnabledCached(DataStore.Root, WanxiangCatalog.BaseId, out extraError, null))
+                {
+                    outcome.Error = extraError + " 已中止；现有方案未改动。";
+                    return outcome;
+                }
 
                 wasRunning = IsServiceRunning();
                 if (wasRunning)
@@ -315,6 +322,10 @@ namespace BambooIME
                 {
                     WizardProFlow.ClearDirectoryContents(Path.Combine(target, "build"));
                     MergeBuiltIn(stage, target);
+                    string extraWarning;
+                    if (!WanxiangExtras.ApplyEnabledToTarget(DataStore.Root, WanxiangCatalog.BaseId, "", target,
+                        null, out extraError, out extraWarning))
+                        throw new IOException("启用扩展词库失败：" + extraError);
                     string copied = WanxiangUpdates.ReadBaseVersion(target);
                     if (WanxiangUpdates.CompareVersions(copied, available) != 0)
                         throw new IOException("写入后的方案包版本与内置包不一致。");

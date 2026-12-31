@@ -99,7 +99,7 @@ namespace BambooIME
         {
             IsServerRunning = RimeBridge.IsServerRunning;
             StopServer = RimeBridge.StopServer;
-            StartServer = RimeBridge.StartServer;
+            StartServer = delegate { RimeBridge.StartServer(true); };
             Deploy = RimeBridge.Deploy;
             SwitchProfile = delegate(string profileId) { return RimeBridge.SwitchProfile(profileId); };
             ArchiveDir = Path.Combine(DataStore.InstallDir, "seed", "input");
@@ -196,19 +196,19 @@ namespace BambooIME
                     return outcome;
                 }
 
+                SetStage(outcome, "停止输入法服务", "正在停止输入法服务 …");
+                wasRunning = IsServerRunning();
+                StopServer();
+                if (IsServerRunning())
+                {
+                    outcome.Error = "无法停止输入法服务（WeaselServer 仍在运行），已中止；方案包未改动。请先退出输入法服务或关闭占用该目录的程序，稍后重试。";
+                    return outcome;
+                }
+                serviceStopped = true;
+                outcome.ServiceStopped = true;
+
                 if (exists)
                 {
-                    SetStage(outcome, "停止输入法服务", "正在停止输入法服务 …");
-                    wasRunning = IsServerRunning();
-                    StopServer();
-                    if (IsServerRunning())
-                    {
-                        outcome.Error = "无法停止输入法服务（WeaselServer 仍在运行），已中止；方案包未改动。请先退出输入法服务或关闭占用该目录的程序，稍后重试。";
-                        return outcome;
-                    }
-                    serviceStopped = true;
-                    outcome.ServiceStopped = true;
-
                     SetStage(outcome, "备份方案包", "正在备份 " + scheme.ProfileId + " …");
                     try
                     {
@@ -246,13 +246,15 @@ namespace BambooIME
                 }
                 outcome.FilesWritten = true;
 
-                if (serviceStopped)
+                BuiltInShapeOutcome applied = ApplyAndDeploy(scheme, outcome);
+                if (applied.Ok && applied.ServiceStopped)
                 {
                     SetStage(outcome, "启动输入法服务", "正在启动输入法服务 …");
                     StartServer();
                     serviceStopped = false;
+                    outcome.ServiceStopped = false;
                 }
-                return ApplyAndDeploy(scheme, outcome);
+                return applied;
             }
             catch (Exception ex)
             {
@@ -281,6 +283,8 @@ namespace BambooIME
                 outcome.Error = "未选择要重新部署的方案包。";
                 return outcome;
             }
+            bool wasRunning = false;
+            bool serviceStopped = false;
             try
             {
                 if (!Directory.Exists(outcome.PackageDir))
@@ -294,12 +298,39 @@ namespace BambooIME
                     return outcome;
                 }
                 outcome.UsedExisting = true;
-                return ApplyAndDeploy(scheme, outcome);
+
+                SetStage(outcome, "停止输入法服务", "正在停止输入法服务 …");
+                wasRunning = IsServerRunning();
+                StopServer();
+                if (IsServerRunning())
+                {
+                    outcome.Error = "无法停止输入法服务（WeaselServer 仍在运行），已中止重新部署；方案包未改动。";
+                    return outcome;
+                }
+                serviceStopped = true;
+                outcome.ServiceStopped = true;
+
+                BuiltInShapeOutcome applied = ApplyAndDeploy(scheme, outcome);
+                if (applied.Ok && applied.ServiceStopped)
+                {
+                    SetStage(outcome, "启动输入法服务", "正在启动输入法服务 …");
+                    StartServer();
+                    serviceStopped = false;
+                    outcome.ServiceStopped = false;
+                }
+                return applied;
             }
             catch (Exception ex)
             {
                 outcome.Error = WizardProFlow.DescribeFileFailure(ex);
                 return outcome;
+            }
+            finally
+            {
+                if (!outcome.Ok && serviceStopped && wasRunning)
+                {
+                    try { StartServer(); } catch { }
+                }
             }
         }
 
@@ -332,6 +363,8 @@ namespace BambooIME
                 result = Deploy();
             else
                 result = SwitchProfile(scheme.ProfileId);
+            if (result.Ok && !string.Equals(active, scheme.ProfileId, StringComparison.Ordinal))
+                outcome.ServiceStopped = false;
             if (!result.Ok)
             {
                 outcome.Error = "部署失败：" + result.ToMessage();
@@ -354,7 +387,7 @@ namespace BambooIME
             return dest;
         }
 
-        /// <summary>把整个方案包目录（含 build 与 custom）复制到 .bamboo\backups 下的新目录，返回备份路径。</summary>
+        /// <summary>把方案包目录（含 custom，排除顶层 build）复制到 .bamboo\backups 下的新目录，返回备份路径。</summary>
         public static string BackupDirectory(string sourceDir, string prefix)
         {
             if (!Directory.Exists(sourceDir)) throw new DirectoryNotFoundException("方案包目录不存在：" + sourceDir);
@@ -367,7 +400,7 @@ namespace BambooIME
                 dest = Path.Combine(DataStore.BackupsDir, prefix + "-" + stamp + "-" + suffix++);
             try
             {
-                CopyTree(sourceDir, dest);
+                CopyTree(sourceDir, dest, true);
             }
             catch
             {
@@ -375,10 +408,11 @@ namespace BambooIME
                 throw;
             }
             DataStore.Log("built-in scheme backup " + sourceDir + " -> " + dest);
+            try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
             return dest;
         }
 
-        private static void CopyTree(string sourceDir, string destDir)
+        private static void CopyTree(string sourceDir, string destDir, bool skipTopBuild = false, bool top = true)
         {
             DirectoryInfo source = new DirectoryInfo(sourceDir);
             Directory.CreateDirectory(destDir);
@@ -389,7 +423,8 @@ namespace BambooIME
             foreach (DirectoryInfo child in source.GetDirectories())
             {
                 if ((child.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                CopyTree(child.FullName, Path.Combine(destDir, child.Name));
+                if (top && skipTopBuild && string.Equals(child.Name, "build", StringComparison.OrdinalIgnoreCase)) continue;
+                CopyTree(child.FullName, Path.Combine(destDir, child.Name), skipTopBuild, false);
             }
         }
     }

@@ -8,6 +8,7 @@ namespace BambooIME
 {
     /// <summary>
     /// 输入配置向导：拼音流程为输入方式 → 编码方式 → 辅助码 → 辅助码版本 → 完成；
+    /// 万象 Base / Pro 都从安装包内置的本仓库方案快照在本地部署，不再联网下载。
     /// 五笔与郑码流程为输入方式 → 选择内置方案包 → 安装并部署 → 完成。
     /// </summary>
     public class WizardPage : BambooPage
@@ -20,40 +21,13 @@ namespace BambooIME
         private bool _showSchemes;
         private string _scheme = "";
         private int _aux;
-        private string _selectedProFile = "";
-        private bool _redeployOnly;
-        private bool _updateMode;
+        private string _selectedAux = "";
         private string _lastSummary = "";
         private string _selectedShapeKey = "";
 
         public WizardPage(MainForm form) : base(form)
         {
             _aux = WanxiangCatalog.AuxNone;
-            if (form.WanxiangProUpdateRequested)
-            {
-                form.WanxiangProUpdateRequested = false;
-                OpenProUpdate();
-            }
-            else RebuildBody();
-        }
-
-        /// <summary>从版本提醒进入 Pro 更新；有可信的历史选择时直接到第 4 步，否则从第 1 步重新确认。</summary>
-        private void OpenProUpdate()
-        {
-            WanxiangSelection saved = WanxiangUpdates.LoadSelection();
-            bool valid = saved != null && FindProVariant(saved.VariantFile) != null &&
-                (saved.Aux == WanxiangCatalog.AuxDirect || saved.Aux == WanxiangCatalog.AuxIndirect);
-            ResetAll();
-            _updateMode = true;
-            if (valid)
-            {
-                _input = WizardInput.Pinyin;
-                _shuangpin = saved.Shuangpin;
-                _scheme = saved.Scheme ?? "";
-                _aux = saved.Aux;
-                _selectedProFile = saved.VariantFile;
-                _step = 4;
-            }
             RebuildBody();
         }
 
@@ -72,7 +46,7 @@ namespace BambooIME
 
         private static string AuxNextText(int aux)
         {
-            return aux == WanxiangCatalog.AuxNone ? "开始部署Base版双拼" : "选择辅助码版本";
+            return aux == WanxiangCatalog.AuxNone ? "开始部署 Base 版" : "选择辅助码版本";
         }
 
         private void ResetAll()
@@ -83,9 +57,7 @@ namespace BambooIME
             _showSchemes = false;
             _scheme = "";
             _aux = WanxiangCatalog.AuxNone;
-            _selectedProFile = "";
-            _redeployOnly = false;
-            _updateMode = false;
+            _selectedAux = "";
             _lastSummary = "";
             _selectedShapeKey = "";
             RebuildBody();
@@ -182,12 +154,12 @@ namespace BambooIME
         {
             CardPanel card = NewCard(360);
             AddLabel(card, "第 1 步 · 选择输入方式", 13f, true, P.Text, 24, 20);
-            AddWrap(card, "选择要使用的输入方式。拼音使用内置万象基础版；五笔与郑码使用安装目录中的内置压缩包，确认后才解压到数据目录并部署。", 9.5f, false, P.Muted, 24, 58, 580);
+            AddWrap(card, "选择要使用的输入方式。万象拼音由安装包内置的竹韵万象方案快照在本地部署（Base，或按辅助码生成的 Pro）；五笔与郑码使用安装目录中的内置压缩包，确认后才解压并部署。", 9.5f, false, P.Muted, 24, 58, 580);
 
             string[] titles = { "拼音", "五笔", "郑码" };
             string[] descs =
             {
-                "万象拼音：全拼、双拼与辅助码，都可以在这里按步骤配置。",
+                "万象拼音：全拼、双拼与辅助码都可配置，Base 与 Pro 都在本地部署。",
                 "五笔：选择 86 版或 98 版，确认后从内置压缩包解压并部署。",
                 "郑码：使用内置郑码方案包，确认后解压并部署。"
             };
@@ -250,7 +222,7 @@ namespace BambooIME
         {
             CardPanel card = NewCard(252);
             AddLabel(card, "第 2 步 · 选择编码方式", 13f, true, P.Text, 24, 20);
-            AddWrap(card, "拼音支持全拼与双拼。全拼可直接部署万象基础版；双拼还需从基础版内置的 13 种键位方案中选一个，再继续选择辅助码。", 9.5f, false, P.Muted, 24, 58, 580);
+            AddWrap(card, "拼音支持全拼与 13 种双拼键位。选好编码后继续选择辅助码：不使用辅助码部署 Base；直接或间接辅助码会生成本地 Pro。", 9.5f, false, P.Muted, 24, 58, 580);
 
             Panel full = new Panel { BackColor = P.SurfaceAlt, Location = new Point(24, 102), Size = new Size(272, 96) };
             Panel dual = new Panel { BackColor = P.SurfaceAlt, Location = new Point(312, 102), Size = new Size(272, 96) };
@@ -276,7 +248,7 @@ namespace BambooIME
             Label status = AddWrap(card, "", 9.5f, false, P.Muted, 24, 210, 580);
             string statusText;
             Color statusColor = P.Muted;
-            if (!_shuangpin) statusText = "当前已选编码：全拼。点击下方“开始部署Base版”会先确认，再写入配置并部署万象基础版。";
+            if (!_shuangpin) statusText = "当前已选编码：全拼。点击下一步选择是否使用辅助码；不使用将部署 Base，使用则生成 Pro。";
             else if (_showSchemes) statusText = "请从下面的列表点选一个双拼方案。";
             else if (_scheme.Length > 0) { statusText = "当前已选编码：双拼（" + _scheme + "）。需要更换时，点击上方“双拼”重新点选即可。"; statusColor = P.Text; }
             else statusText = "你选择了双拼，还需要在下面的列表中点选一个双拼方案。";
@@ -313,16 +285,11 @@ namespace BambooIME
             Button back = new GhostButton(P, "上一步");
             AddButton(nav, back, 0, 2, 96);
             back.Click += delegate { _step = 0; RebuildBody(); };
-            Button next = _shuangpin ? (Button)new AccentButton(P, "下一步：选择辅助码") : (Button)new AccentButton(P, "开始部署Base版");
+            Button next = new AccentButton(P, "下一步：选择辅助码");
             AddButton(nav, next, 108, 2, 190);
             next.Click += delegate
             {
-                if (!_shuangpin)
-                {
-                    ApplyBase();
-                    return;
-                }
-                if (_scheme.Length == 0)
+                if (_shuangpin && _scheme.Length == 0)
                 {
                     Form.ShowInfo("请选择双拼方案", "你选择了双拼，还需要从列表中点选一个双拼方案，才能继续。");
                     return;
@@ -449,6 +416,10 @@ namespace BambooIME
                 "已" + action + "，写入 default.custom.yaml 与 user.yaml，设为当前方案并完成重新部署。\r\n" +
                 "方案包目录：" + outcome.PackageDir +
                 (string.IsNullOrEmpty(outcome.BackupDir) ? "" : "\r\n原方案包备份：" + outcome.BackupDir);
+            // 部署会把数据根里的当前方案与配置改成新值。主窗体保存的 State 是进入
+            // 设置中心时读取的快照；若只更新向导文字，之后打开概览仍显示旧方案。
+            // 在完成页保留部署结果的同时重读快照，其他页面重建时就会立即看到新当前方案。
+            Form.State = DataStore.LoadState();
             _step = 4;
             RebuildBody();
         }
@@ -458,14 +429,14 @@ namespace BambooIME
         {
             CardPanel card = NewCard(380);
             AddLabel(card, "第 3 步 · 选择辅助码", 13f, true, P.Text, 24, 20);
-            AddWrap(card, "辅助码可以在拼音之后追加形码来精确选字。“不使用”使用已内置的万象基础版；“直接 / 间接辅助”需要下载万象 Pro 版方案包。", 9.5f, false, P.Muted, 24, 58, 600);
+            AddWrap(card, "辅助码可以在拼音之后追加形码来精确选字。“不使用”部署内置的万象 Base；“直接 / 间接辅助”会把所选辅助码写入内置词库，在本地生成万象 Pro 后部署，不会下载方案包。", 9.5f, false, P.Muted, 24, 58, 600);
 
             string[] titles = { "不使用辅助码", "直接辅助码", "间接辅助码" };
             string[] descs =
             {
-                "使用万象基础版（wanxiang-base），无需下载；双拼直接部署基础版。",
-                "需要万象 Pro 版方案包：编码与辅助码同时输入（约 28–30 MB）。",
-                "需要万象 Pro 版方案包：先输入编码，再用辅助码筛选（约 28–30 MB）。"
+                "部署 wanxiang-base：使用基础版词库，全拼与双拼都可用。",
+                "生成 wanxiang-pro：编码与辅助码同时输入，词库按所选辅助码写入。",
+                "生成 wanxiang-pro：先输入编码，再用辅助码筛选，词库按所选辅助码写入。"
             };
             int[] auxValues = { WanxiangCatalog.AuxNone, WanxiangCatalog.AuxDirect, WanxiangCatalog.AuxIndirect };
             List<Panel> rows = new List<Panel>();
@@ -524,7 +495,7 @@ namespace BambooIME
                     return;
                 }
                 _step = 3;
-                _selectedProFile = "";
+                _selectedAux = "";
                 RebuildBody();
             };
             Button cancel = new GhostButton(P, "取消并清空选择");
@@ -538,112 +509,138 @@ namespace BambooIME
             return "输入方式：拼音　·　编码：" + EncodingLabel() + "　·　辅助码：" + AuxName(_aux);
         }
 
-        private static string PickBaseSchema(string dir)
-        {
-            if (YamlStore.SchemaExists(dir, "wanxiang")) return "wanxiang";
-            string current = YamlStore.CurrentSchemaId(dir);
-            if (current != null) return current;
-            List<string> ids = YamlStore.ListSchemaIds(dir);
-            return ids.Count > 0 ? ids[0] : null;
-        }
-
         private void ApplyBase()
         {
             _aux = WanxiangCatalog.AuxNone;
             string baseDir = Path.Combine(DataStore.Root, WanxiangCatalog.BaseId);
-            if (!Directory.Exists(baseDir))
-            {
-                Form.ShowError("找不到万象基础版方案包",
-                    "数据目录中缺少 wanxiang-base 方案包：\r\n" + baseDir +
-                    "\r\n\r\n请先到“方案管理”导入或恢复基础版方案包，再回来使用向导。");
-                return;
-            }
-            string schemaId = PickBaseSchema(baseDir);
-            if (schemaId == null)
-            {
-                Form.ShowError("基础版方案包不完整", "在 " + baseDir + " 中找不到任何 *.schema.yaml 方案定义，无法应用配置。");
-                return;
-            }
+            bool exists = Directory.Exists(baseDir) && Directory.GetFileSystemEntries(baseDir).Length > 0;
             DialogResult confirm = MessageBox.Show(Form,
-                "即将应用以下配置：\r\n\r\n输入方式：拼音（万象基础版 wanxiang-base）\r\n编码：" + EncodingLabel() + "\r\n辅助码：不使用\r\n\r\n" +
-                "会写入 " + schemaId + ".custom.yaml 与 default.custom.yaml，把 wanxiang-base 设为当前方案包并重新部署。期间输入法会短暂不可用。\r\n\r\n继续吗？",
-                "确认应用配置", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                "即将从安装包内置的竹韵万象方案快照在本地部署：\r\n\r\n" +
+                "方案包：wanxiang-base（万象 Base）\r\n" +
+                "编码：" + EncodingLabel() + "\r\n辅助码：不使用\r\n\r\n" +
+                (exists
+                    ? "数据目录中已有 wanxiang-base。部署前会完整备份并清空 build 缓存，再用内置文件覆盖方案文件；你添加的 custom/ 文件与用户词库会保留。\r\n\r\n"
+                    : "会在数据目录中新建 wanxiang-base。\r\n\r\n") +
+                "随后写入配置，把 wanxiang-base 设为当前方案并重新部署。全程不联网，期间输入法会短暂不可用。\r\n\r\n继续吗？",
+                "确认部署万象 Base", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
             if (confirm != DialogResult.OK) return;
+            RunLocalInstall(WanxiangCatalog.BaseId, WanxiangCatalog.AuxNone, "", "Base", "不使用", false);
+        }
 
-            bool wrote = false;
-            bool deployed = false;
-            string writeError = null;
-            string deployError = null;
+        private void RunLocalInstall(string targetId, int aux, string auxCode, string kind, string auxLabel, bool existing)
+        {
+            WanxiangInstallOutcome result = null;
+            string unexpected = null;
             RunBusy(Form, delegate
             {
-                string err;
-                if (!WanxiangPatch.ApplySelection(WanxiangCatalog.BaseId, schemaId, false, _shuangpin, _scheme, WanxiangCatalog.AuxNone, out err))
+                try
                 {
-                    writeError = err;
-                    return;
+                    WanxiangLocalFlow flow = new WanxiangLocalFlow();
+                    result = flow.Install(targetId, aux, _shuangpin, _scheme, auxCode);
                 }
-                wrote = true;
-                ToolResult res;
-                if (DataStore.GetActiveProfile(DataStore.LoadState()) != WanxiangCatalog.BaseId)
-                    res = RimeBridge.SwitchProfile(WanxiangCatalog.BaseId);
-                else
-                    res = RimeBridge.Deploy();
-                deployed = res.Ok;
-                if (!res.Ok) deployError = res.ToMessage();
+                catch (Exception ex) { unexpected = ex.Message; }
             });
-
-            if (deployed)
+            if (result == null || !result.Ok)
             {
-                _lastSummary = "方案包：wanxiang-base（万象基础版）\r\n" +
-                    "输入方案：" + schemaId + "\r\n" +
-                    "编码：" + EncodingLabel() + "　·　辅助码：不使用\r\n" +
-                    "已写入 " + schemaId + ".custom.yaml 与 default.custom.yaml，设为当前方案并完成重新部署。";
-                _step = 4;
-                RebuildBody();
+                string detail = unexpected ?? (result == null ? "本地部署没有返回结果。" : result.Error);
+                string recovery = "";
+                if (result != null)
+                {
+                    if (result.Restored && !string.IsNullOrEmpty(result.BackupDir))
+                        recovery = "\r\n\r\n已自动恢复部署前的方案目录；备份仍保留在：\r\n" + result.BackupDir;
+                    else if (result.Restored)
+                        recovery = "\r\n\r\n已自动清理本次新建的未完成方案目录。";
+                    else if (!string.IsNullOrEmpty(result.BackupDir))
+                        recovery = "\r\n\r\n自动恢复未完成；原方案备份仍在：\r\n" + result.BackupDir;
+                }
+                Form.ShowError("部署万象方案失败",
+                    (result != null && !string.IsNullOrEmpty(result.Stage) ? "阶段：" + result.Stage + "\r\n\r\n" : "") +
+                    detail + recovery + "\r\n\r\n没有完成部署。请查看提示后重试，或先到“方案管理”确认当前方案。");
+                return;
             }
-            else if (wrote)
-            {
-                Form.ShowError("配置已写入，但应用失败",
-                    "已写入 wanxiang-base 的方案与配置，但在切换当前方案包或重新部署时失败：\r\n\r\n" + (deployError ?? "未知错误") +
-                    "\r\n\r\n请到“方案管理”检查当前使用的方案包，稍后重新部署。");
-            }
-            else
-            {
-                Form.ShowError("应用配置失败", writeError ?? "未知错误");
-            }
+            string auxText = aux == WanxiangCatalog.AuxNone ? "不使用" : (AuxName(aux) + " · " + auxLabel);
+            _lastSummary = "方案包：" + targetId + "（万象 " + kind + "）\r\n" +
+                "方案版本：" + result.Version + "（内置词库快照 " + result.SnapshotId.Substring(0, 12) + "…）\r\n" +
+                "输入方案：" + result.SchemaId + "\r\n" +
+                "编码：" + EncodingLabel() + "　·　辅助码：" + auxText + "\r\n" +
+                "已从安装包内置快照在本地" + (kind == "Pro" ? "生成" : "渲染") + "并写入 " + result.TargetDir +
+                "（共 " + result.FilesWritten + " 个文件），写入 " + result.SchemaId + ".custom.yaml 与 default.custom.yaml，设为当前方案并完成重新部署。\r\n" +
+                (existing && !string.IsNullOrEmpty(result.BackupDir) ? "原方案备份：" + result.BackupDir : "全程未联网。");
+            Form.State = DataStore.LoadState();
+            _step = 4;
+            RebuildBody();
         }
 
         // ───────────────────────── 第 4 步：辅助码版本（万象 Pro） ─────────────────────────
-        private string ProNextText()
-        {
-            if (_updateMode) return "下载并更新所选包";
-            if (_redeployOnly) return "开始重新部署";
-            return WizardProFlow.InstalledProSchemaId() != null ? "下载并覆盖所选包" : "下载并安装所选包";
-        }
-
-        private static WanxiangVariant FindProVariant(string fileName)
-        {
-            foreach (WanxiangVariant v in WanxiangCatalog.ProVariants())
-                if (v.File == fileName) return v;
-            return null;
-        }
-
         private void BuildPro()
         {
-            List<WanxiangVariant> variants = WanxiangCatalog.ProVariants();
-            CardPanel card = NewCard(124 + variants.Count * 72 + 18);
+            List<WanxiangAuxOption> variants;
+            string version;
+            string seedError = null;
+            string customError = null;
+            int builtInCount = 0;
+            try
+            {
+                using (WanxiangSeed seed = WanxiangSeed.Open())
+                {
+                    List<WanxiangAuxOption> builtIn = seed.Index.Auxiliary;
+                    builtInCount = builtIn.Count;
+                    variants = new List<WanxiangAuxOption>(builtIn);
+                    version = seed.Index.Version;
+                    try
+                    {
+                        variants.AddRange(WanxiangAuxLibrary.LoadCustom(seed));
+                    }
+                    catch (Exception ex)
+                    {
+                        // 一份损坏的导入文件不应连内置辅助码也挡住。仍显示内置版本，
+                        // 并在下方明确提示用户重新导入或清理自定义目录。
+                        customError = ex.Message;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                variants = new List<WanxiangAuxOption>();
+                version = "";
+                seedError = ex.Message;
+            }
+            if (seedError != null)
+            {
+                CardPanel error = NewCard(180);
+                AddLabel(error, "无法读取内置万象方案", 13f, true, P.Text, 24, 20);
+                AddWrap(error, seedError + "\r\n\r\n请重新安装完整的竹韵输入法后再试。", 9.5f, false, P.Muted, 24, 58, 600);
+                Panel errorNav = NewNav();
+                Button errorBack = new GhostButton(P, "上一步");
+                AddButton(errorNav, errorBack, 0, 2, 96);
+                errorBack.Click += delegate { _step = 2; RebuildBody(); };
+                return;
+            }
+
+            const int rowsTop = 212;
+            CardPanel card = NewCard(rowsTop + variants.Count * 72 + 10);
             AddLabel(card, "第 4 步 · 选择辅助码版本", 13f, true, P.Text, 24, 20);
-            AddWrap(card, (_updateMode ? "正在更新万象 Pro。请确认辅助码包；" : "") +
-                "直接或间接辅助码需要万象 Pro 版方案包。以下为 " + WanxiangCatalog.Tag + " 的 " + variants.Count +
-                " 个 Pro 辅助码包，点选一个后点击底部按钮。", 9.5f, false, P.Muted, 24, 58, 600);
+            AddWrap(card, "直接或间接辅助码使用万象 Pro。安装包内置了本仓库方案版本 " + version + " 与 " +
+                builtInCount + " 套内置辅助码；也可以在这里导入自定义辅助码，随后点选生成的 Pro 版本并在本地部署。全程不联网下载。", 9.5f, false, P.Muted, 24, 58, 600);
             AddLabel(card, "当前选择：编码 " + EncodingLabel() + "　·　辅助码 " + AuxName(_aux), 10f, true, P.Text, 24, 98);
+
+            Button import = new AccentButton(P, "导入自定义辅助码…");
+            AddButton(card, import, 24, 130, 196, 34);
+            import.Click += delegate { ImportCustomAux(); };
+            Button openCustom = new GhostButton(P, "打开自定义辅助码目录");
+            AddButton(card, openCustom, 232, 130, 208, 34);
+            openCustom.Click += delegate { RimeBridge.OpenFolder(WanxiangAuxLibrary.StorageDirectory); };
+            if (customError != null)
+                AddWrap(card, "自定义辅助码目录中有文件无法读取，请重新导入或自行清理后再试；内置版本仍可使用。", 8.5f, false, P.Danger, 24, 176, 600);
+            else
+                AddLabel(card, "支持万象辅助码格式的 YAML（.yaml/.yml）；导入成功后会立即出现在下面的列表中。", 8.5f, false, P.Muted, 24, 176);
 
             List<Panel> rows = new List<Panel>();
             List<RadioButton> radios = new List<RadioButton>();
             for (int i = 0; i < variants.Count; i++)
             {
-                WanxiangVariant v = variants[i];
-                Panel row = new Panel { BackColor = P.SurfaceAlt, Location = new Point(24, 132 + i * 72), Size = new Size(560, 64) };
+                WanxiangAuxOption v = variants[i];
+                Panel row = new Panel { BackColor = P.SurfaceAlt, Location = new Point(24, rowsTop + i * 72), Size = new Size(560, 64) };
                 card.Controls.Add(row);
                 RadioButton rb = new RadioButton
                 {
@@ -657,16 +654,15 @@ namespace BambooIME
                 };
                 row.Controls.Add(rb);
                 radios.Add(rb);
-                rb.Checked = (_selectedProFile == v.File);
-                string fileName = v.File;
+                rb.Checked = (_selectedAux == v.Code);
+                string code = v.Code;
                 rb.CheckedChanged += delegate
                 {
                     if (!rb.Checked) return;
-                    _selectedProFile = fileName;
+                    _selectedAux = code;
                     SelectOnly(radios, rb);
                 };
-                AddLabel(row, v.Note + "　·　" + v.File, 8.5f, false, P.Muted, 36, 30);
-                AddLabel(row, "来源大小：" + WanxiangCatalog.SourceSizes(v), 8.5f, false, P.Muted, 36, 45);
+                AddLabel(row, (v.IsCustom ? "自定义　·　" : "") + "辅助码 " + v.Code + "　·　规范列：" + v.SourceColumn, 8.5f, false, P.Muted, 36, 36);
                 rows.Add(row);
             }
             card.Resize += delegate
@@ -674,92 +670,100 @@ namespace BambooIME
                 for (int i = 0; i < rows.Count; i++) rows[i].Width = Math.Max(320, card.Width - 48);
             };
 
-            CardPanel tips = NewCard(150);
-            AddLabel(tips, "安装说明", 10f, true, P.Text, 24, 16);
-            AddWrap(tips, "wanxiang-pro 下尚无 Pro 方案时：下载并解压后直接写入 wanxiang-pro，不停止输入法服务，随后切换为当前方案并部署。\r\n" +
-                "wanxiang-pro 下已有 Pro 方案时：点击按钮会先询问——“继续下载并覆盖”将停止服务、备份整个 wanxiang-pro、清空 build 目录后再写入；“取消下载只重新部署”不下载、不改动方案包文件，只按当前选择写配置并部署。\r\n" +
-                "方案包内的 custom/ 与 *.custom.yaml 不参与解压，已有自定义配置与用户词库不会被覆盖。", 9f, false, P.Muted, 24, 44, 600);
+            CardPanel tips = NewCard(174);
+            AddLabel(tips, "本地生成说明", 10f, true, P.Text, 24, 16);
+            AddWrap(tips, "点击按钮后会按所选编码与辅助码，从内置快照生成 7 份内置词库与 BambooUpdate 的 Pro 辅助码词库（.pro）和对应的拆分表，再写入 wanxiang-pro，随后切换并部署。\r\n" +
+                "wanxiang-pro 已存在时，会先停止输入法服务、完整备份、清空 build，再用生成结果覆盖方案文件；你添加的 custom/ 文件、*.custom.yaml 与用户词库会保留。\r\n" +
+                "自定义辅助码使用导入 YAML 中的字→读法注入词库；没有部件拆分源，因此拆分表只填读法，不伪造部件。导入副本单独保存在数据根 .bamboo/aux-codes，不会随 Pro 重建或升级被覆盖。\r\n" +
+                "辅助码版本已写入词库，之后要换版本需要重新运行本向导生成；编码与直接/间接方式由配置控制。", 9f, false, P.Muted, 24, 40, 600);
 
             Panel nav = NewNav();
             Button back = new GhostButton(P, "上一步");
             AddButton(nav, back, 0, 2, 96);
             back.Click += delegate { _step = 2; RebuildBody(); };
-            Button next = new AccentButton(P, ProNextText());
+            Button next = new AccentButton(P, "生成并部署 Pro");
             AddButton(nav, next, 108, 2, 210);
             next.Click += delegate { OnProNext(); };
             Button cancel = new GhostButton(P, "取消并清空选择");
             AddButton(nav, cancel, 330, 2, 150);
             cancel.Click += delegate { ResetAll(); };
-            AddLabel(nav, "点按钮后才会改动文件", 9f, false, P.Muted, 490, 11);
+            AddLabel(nav, "点按钮并确认后才会改动文件", 9f, false, P.Muted, 490, 11);
         }
 
         private void OnProNext()
         {
-            if (_redeployOnly)
+            if (_aux != WanxiangCatalog.AuxDirect && _aux != WanxiangCatalog.AuxIndirect)
             {
-                RunProFlow(null, false);
+                Form.ShowInfo("请选择辅助码类型", "Pro 需要直接或间接辅助码。请返回上一步选择辅助码类型。");
                 return;
             }
-            WanxiangVariant v = FindProVariant(_selectedProFile);
-            if (v == null)
+            WanxiangAuxOption chosen = null;
+            string error = null;
+            if (string.IsNullOrEmpty(_selectedAux))
             {
-                Form.ShowInfo("请选择辅助码包", "请先在列表中点选要下载的 Pro 辅助码包，再点击底部按钮。");
+                Form.ShowInfo("请选择辅助码版本", "请先在列表中点选要生成的 Pro 辅助码版本，再点击底部按钮。");
                 return;
             }
-            if (WizardProFlow.InstalledProSchemaId() != null)
+            try
             {
-                if (_updateMode)
-                {
-                    DialogResult confirm = MessageBox.Show(Form,
-                        "将从 " + WanxiangCatalog.SourceSizes(v) + " 的实际来源核对下载 v" + WanxiangCatalog.Tag.TrimStart('v') + " 的「" + v.Title + "」，替换 wanxiang-pro 的内置方案文件。\r\n\r\n" +
-                        "写入前会停止竹韵 WeaselServer 与 BambooVoice、完整备份并校验整个 wanxiang-pro、清空 build；随后写入新版、恢复服务并重新部署。用户词库与已有自定义配置会保留。\r\n\r\n是否继续？",
-                        "更新万象 Pro", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (confirm == DialogResult.Yes) RunProFlow(v, true);
-                    return;
-                }
-                ProOverwriteChoice choice = ProOverwriteDialog.Ask(Form, P);
-                if (choice == ProOverwriteChoice.Continue)
-                {
-                    RunProFlow(v, true);
-                }
-                else if (choice == ProOverwriteChoice.RedeployOnly)
-                {
-                    _redeployOnly = true;
-                    RebuildBody();
-                }
+                using (WanxiangSeed seed = WanxiangSeed.Open())
+                    chosen = WanxiangAuxLibrary.Find(seed, _selectedAux);
+            }
+            catch (Exception ex) { error = ex.Message; }
+            if (chosen == null)
+            {
+                Form.ShowError("无法读取所选的辅助码", error);
                 return;
             }
-            RunProFlow(v, false);
+
+            string proDir = Path.Combine(DataStore.Root, WanxiangCatalog.ProId);
+            bool exists = Directory.Exists(proDir) && Directory.GetFileSystemEntries(proDir).Length > 0;
+            DialogResult confirm = MessageBox.Show(Form,
+                "即将从安装包内置快照在本地生成万象 Pro：\r\n\r\n" +
+                "方案包：wanxiang-pro（万象 Pro）\r\n" +
+                "编码：" + EncodingLabel() + "\r\n" +
+                "辅助码：" + AuxName(_aux) + " · " + chosen.Name + "\r\n\r\n" +
+                (exists
+                    ? "数据目录中已有 wanxiang-pro。生成前会停止输入法服务、完整备份并校验原方案，再清空 build，用生成结果覆盖方案文件；你添加的 custom/ 文件、*.custom.yaml 与用户词库会保留。\r\n\r\n"
+                    : "会在数据目录中新建 wanxiang-pro。\r\n\r\n") +
+                "随后写入配置，把 wanxiang-pro 设为当前方案并重新部署。全程不联网，期间输入法会短暂不可用。\r\n\r\n继续吗？",
+                "确认生成并部署万象 Pro", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (confirm != DialogResult.OK) return;
+            RunLocalInstall(WanxiangCatalog.ProId, _aux, chosen.Code, "Pro", chosen.Name, exists);
         }
 
-        private void RunProFlow(WanxiangVariant variant, bool overwrite)
+        private void ImportCustomAux()
         {
-            WizardProOutcome outcome;
-            using (ProInstallDialog dialog = new ProInstallDialog(P, variant, _shuangpin, _scheme, _aux, overwrite))
+            string selectedPath;
+            using (OpenFileDialog dialog = new OpenFileDialog())
             {
-                dialog.ShowDialog(Form);
-                outcome = dialog.Outcome;
+                dialog.Title = "导入自定义辅助码";
+                dialog.Filter = "万象辅助码 YAML (*.yaml;*.yml)|*.yaml;*.yml|所有文件 (*.*)|*.*";
+                dialog.CheckFileExists = true;
+                dialog.Multiselect = false;
+                if (dialog.ShowDialog(Form) != DialogResult.OK) return;
+                selectedPath = dialog.FileName;
             }
-            if (outcome == null || !outcome.Ok) return;
 
-            if (variant == null)
+            WanxiangAuxOption imported = null;
+            bool replaced = false;
+            string error = null;
+            try
             {
-                _lastSummary = "方案包：wanxiang-pro（万象 Pro，保留现有方案包文件）\r\n" +
-                    "输入方案：" + outcome.SchemaId + "\r\n" +
-                    "编码：" + EncodingLabel() + "　·　辅助码：" + AuxName(_aux) + "\r\n" +
-                    "未下载、未改动方案包文件；已重写 " + outcome.SchemaId + ".custom.yaml 与 default.custom.yaml，设为当前方案并完成重新部署。";
+                using (WanxiangSeed seed = WanxiangSeed.Open())
+                    imported = WanxiangAuxLibrary.Import(selectedPath, seed, out replaced);
             }
-            else
+            catch (Exception ex) { error = ex.Message; }
+            if (imported == null)
             {
-                _lastSummary = "方案包：wanxiang-pro（万象 Pro · " + variant.Title + "）\r\n" +
-                    "输入方案：" + outcome.SchemaId + "\r\n" +
-                    "编码：" + EncodingLabel() + "　·　辅助码：" + AuxName(_aux) + "\r\n" +
-                    (overwrite ? "已下载并覆盖 wanxiang-pro（覆盖前已备份原方案包并清空 build），" : "已下载并写入 wanxiang-pro，") +
-                    "写入 " + outcome.SchemaId + ".custom.yaml 与 default.custom.yaml，设为当前方案并完成重新部署。" +
-                    (string.IsNullOrEmpty(outcome.BackupDir) ? "" : "\r\n原方案包备份：" + outcome.BackupDir);
+                Form.ShowError("导入自定义辅助码失败", error ?? "没有返回导入结果。");
+                return;
             }
-            _step = 4;
+            _selectedAux = imported.Code;
             RebuildBody();
+            Form.ShowInfo("自定义辅助码已导入",
+                (replaced ? "已更新" : "已新增") + "辅助码 " + imported.Code + "（" + imported.Name + "）。\r\n\r\n" +
+                "它已立即出现在辅助码版本列表中并被选中。点击“生成并部署 Pro”并确认后，才会用它生成和部署方案。");
         }
 
         // WinForms 按父容器分组 RadioButton；向导每一行分别放在独立 Panel 里，

@@ -12,7 +12,7 @@ struct WenquxingConfig {
   bool enabled = false;
   // 启用的词包 id，逗号分隔；默认只开三个内置包。
   std::wstring enabled_packs = L"mingju,songci1000,tangshi1000";
-  int max_rows = 3;        // 词条区可见行数 1..6
+  int max_rows = 6;        // 词条区可见行数 1..6
   int max_chars = 40;      // 摘要每行最多字符 4..100
   int min_title_len = 2;   // 标题类命中（K/F）的最短查询词 1..8
   int min_seg_len = 4;     // 分句类命中（S）的最短查询词 1..8

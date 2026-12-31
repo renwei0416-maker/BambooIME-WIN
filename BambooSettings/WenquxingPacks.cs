@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
@@ -28,6 +29,7 @@ namespace BambooIME
     {
         public const string FolderName = "wenquxing";
         public const string Extension = ".bwx";
+        public const string GeneratedPrefix = "u_";
         public const int MaxIdLength = 48;
 
         /// <summary>内置词包 id 及缺省标题（按 id 排序，与资源目录里的 10 个 .bwx 一一对应）。</summary>
@@ -283,6 +285,84 @@ namespace BambooIME
             if (!IsValidId(id ?? "")) throw new InvalidOperationException("词包标识无效。");
             string path = UserFilePath(id);
             if (File.Exists(path)) File.Delete(path);
+        }
+
+        /// <summary>
+        /// 由 .txt 文件名（去扩展名后的标题）生成用户词包标识：u_ 加 SHA-256 十六进制前缀（8 位起）。
+        /// 目标标识已被其它标题的词包占用时逐步加长前缀，最长 46 位十六进制（总长 48）。
+        /// </summary>
+        public static string GeneratedIdForTitle(string title)
+        {
+            string stem = (title ?? "").Trim();
+            if (stem.Length == 0) throw new InvalidOperationException("词包名称为空。");
+            byte[] hash;
+            using (SHA256 sha = SHA256.Create())
+            {
+                hash = sha.ComputeHash(Encoding.UTF8.GetBytes(stem.ToLowerInvariant()));
+            }
+            int[] hexLengths = new int[] { 8, 12, 16, 24, 32, 40, 46 };
+            for (int i = 0; i < hexLengths.Length; i++)
+            {
+                int hexLen = hexLengths[i];
+                StringBuilder sb = new StringBuilder(GeneratedPrefix, GeneratedPrefix.Length + hexLen);
+                for (int b = 0; sb.Length < GeneratedPrefix.Length + hexLen; b++) sb.Append(hash[b].ToString("x2"));
+                string id = sb.ToString();
+                if (!IsValidId(id)) continue;
+                string target = UserFilePath(id);
+                if (!File.Exists(target)) return id;
+                WenquxingPackInfo existing = Inspect(target, id, false);
+                if (existing.Valid && string.Equals(existing.Title, stem, StringComparison.OrdinalIgnoreCase)) return id;
+            }
+            throw new InvalidOperationException("找不到可用的词包标识，请重命名文本文件后再试。");
+        }
+
+        /// <summary>
+        /// 把 .txt 编译为 BWX1 词包并写入数据根目录 wenquxing：标题取文件名（去扩展名），标识由标题哈希得到。
+        /// 先写同目录临时文件并通过 BWX1 校验，再原子替换目标文件；失败时删除临时文件，已有词包不变。
+        /// </summary>
+        public static WenquxingPackInfo GenerateFromTxt(string sourcePath)
+        {
+            string path = sourcePath ?? "";
+            if (!File.Exists(path)) throw new InvalidOperationException("找不到所选的文本文件。");
+            string title = Path.GetFileNameWithoutExtension(path).Trim();
+            if (title.Length == 0) throw new InvalidOperationException("无法从文件名得到词包名称：去掉扩展名后文件名为空，请重命名文件后再试。");
+            WenquxingBuildResult built;
+            try
+            {
+                built = WenquxingPackBuilder.BuildFile(path, title);
+            }
+            catch (OutOfMemoryException)
+            {
+                throw new InvalidOperationException("文本过大，生成词包时内存不足；请拆分文本后再试。");
+            }
+            string id = GeneratedIdForTitle(title);
+            string dir = FolderPath;
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, id + Extension);
+            string tmp = target + ".tmp";
+            try
+            {
+                File.WriteAllBytes(tmp, built.Bytes);
+                WenquxingPackInfo info = Inspect(tmp, id, false);
+                if (!info.Valid)
+                    throw new InvalidOperationException("生成的词包未通过 BWX1 校验：" + (info.Error.Length > 0 ? info.Error : "格式无效") + "；已有词包未改动。");
+                if (File.Exists(target)) File.Replace(tmp, target, null, true);
+                else File.Move(tmp, target);
+                WenquxingPackInfo written = Inspect(target, id, false);
+                if (!written.Valid)
+                    throw new InvalidOperationException("词包写入后校验失败：" + (written.Error.Length > 0 ? written.Error : "格式无效"));
+                return written;
+            }
+            catch (InvalidOperationException)
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                throw;
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                throw new InvalidOperationException("写入词包文件失败（目标可能被占用或没有写入权限）：" + ex.Message, ex);
+            }
         }
     }
 }

@@ -1211,7 +1211,7 @@ namespace BambooIME
         // ── 文曲星（wenquxing）──────────────────────────────────────
         // 键名、范围和 C++ BambooWenquxing.h 的 WenquxingConfig 保持一致。
         public const string DefaultWenquxingEnabledPacks = "mingju,songci1000,tangshi1000";
-        public const int DefaultWenquxingMaxRows = 3;
+        public const int DefaultWenquxingMaxRows = 6;
         public const int DefaultWenquxingMaxChars = 40;
         public const int DefaultWenquxingMinTitleLen = 2;
         public const int DefaultWenquxingMinSegLen = 4;

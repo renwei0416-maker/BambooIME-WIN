@@ -12,7 +12,7 @@ Unicode true
 ; General
 
 !ifndef WEASEL_VERSION
-!define WEASEL_VERSION 0.0.5
+!define WEASEL_VERSION 0.0.6
 !endif
 
 !ifndef WEASEL_BUILD
@@ -26,6 +26,7 @@ Var DataDirDialog
 Var DataDirEdit
 Var DataDirBrowse
 Var DataDirPath
+Var NeedsSetup
 
 ; The name of the installer
 Name "BambooIME 苍竹输入法 ${WEASEL_VERSION}"
@@ -61,11 +62,21 @@ Page custom DataDirPage DataDirPageLeave
 !define MUI_FINISHPAGE_RUN_PARAMETERS "/wizard"
 !define MUI_FINISHPAGE_RUN_TEXT "$(LNKFORWIZARD)"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishPageShow
 !insertmacro MUI_PAGE_FINISH
+!undef MUI_PAGE_CUSTOMFUNCTION_SHOW
 
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
+
+Function FinishPageShow
+  ${If} $NeedsSetup == "1"
+    ; No usable input scheme yet: pre-select the wizard, while still allowing
+    ; the user to clear the checkbox. Valid installs keep the option opt-in.
+    SendMessage $mui.FinishPage.Run ${BM_SETCHECK} ${BST_CHECKED} 0
+  ${EndIf}
+FunctionEnd
 
 ;--------------------------------
 
@@ -81,6 +92,7 @@ LangString LNKFORUPDATER ${LANG_TRADCHINESE} "檢查更新"
 LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載 BambooIME"
 LangString LNKFORWIZARD ${LANG_TRADCHINESE} "開啟設定精靈（輸入方式、編碼方式、輔助碼）"
 LangString FINISHTEXT ${LANG_TRADCHINESE} "安裝完成。$\r$\n$\r$\n可勾選下方選項啟動設定精靈，依序選擇輸入方式、編碼方式與輔助碼。之後也可以從開始功能表開啟設定中心。"
+LangString INITFAILED ${LANG_TRADCHINESE} "BambooIME 使用者資料初始化未完成。請在設定中心檢查目前輸入方案與資料目錄；詳情已寫入日誌。"
 LangString SYSTEMVERSIONNOTOK ${LANG_TRADCHINESE} "您的系统不被支持，最低系統要求:Windows 8.1!"
 LangString DATADIR_TITLE ${LANG_TRADCHINESE} "選擇使用者資料目錄（選填）"
 LangString DATADIR_SUBTITLE ${LANG_TRADCHINESE} "BambooIME 將詞庫、設定與方案儲存在這裡。"
@@ -103,6 +115,7 @@ LangString LNKFORUPDATER ${LANG_SIMPCHINESE} "检查更新"
 LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载 BambooIME"
 LangString LNKFORWIZARD ${LANG_SIMPCHINESE} "打开设置向导（输入方式、编码方式、辅助码）"
 LangString FINISHTEXT ${LANG_SIMPCHINESE} "安装完成。$\r$\n$\r$\n可勾选下方选项启动设置向导，依次选择输入方式、编码方式和辅助码。稍后也可以从开始菜单打开设置中心。"
+LangString INITFAILED ${LANG_SIMPCHINESE} "BambooIME 用户数据初始化未完成。请在设置中心检查当前输入方案和数据目录；详情已写入日志。"
 LangString SYSTEMVERSIONNOTOK ${LANG_SIMPCHINESE} "您的系統不被支持，最低系统要求:Windows 8.1!"
 LangString DATADIR_TITLE ${LANG_SIMPCHINESE} "选择用户数据目录（可选）"
 LangString DATADIR_SUBTITLE ${LANG_SIMPCHINESE} "BambooIME 将词库、配置和方案包保存在这里。"
@@ -352,9 +365,9 @@ Section "BambooIME"
   SetOutPath $INSTDIR\data\wenquxing
   File "data\wenquxing\*.bwx"
 
-  ; BambooIME built-in profile and paired light/dark themes.
-  SetOutPath $INSTDIR\seed\profiles
-  File /r "..\bamboo\seed\profiles\*.*"
+  ; BambooIME built-in Bamboo_wanxiang snapshot and paired light/dark themes.
+  SetOutPath $INSTDIR\seed\wanxiang
+  File "..\bamboo\seed\wanxiang\*.zip"
   ; Built-in Wubi/Zhengma archives; only the input wizard extracts them to the user data directory.
   SetOutPath $INSTDIR\seed\input
   File "..\bamboo\seed\input\*.zip"
@@ -367,6 +380,10 @@ Section "BambooIME"
   SetOutPath $INSTDIR
 
   ; test /T flag for zh_TW locale
+  ; BAMBOOIME_INSTALLER tells WeaselSetup.exe /i that the installer already
+  ; asked for the install/user data folders: it then skips its legacy
+  ; "install options" dialog and picks the input language profile from the
+  ; Windows display language when no previous profile is remembered.
   StrCpy $R2 "/i"
   ${GetParameters} $R0
   ClearErrors
@@ -399,11 +416,28 @@ Section "BambooIME"
   data_dir_done:
 
   ExecWait '"$INSTDIR\WeaselServer.exe" /q'
+  ; /init validates the active profile first and performs the only automatic deployment.
+  ; Leave a failed init stopped: never run WeaselDeployer or start the server on a
+  ; missing/invalid profile, otherwise Rime would seed stock defaults into it.
   ExecWait '"$INSTDIR\BambooSettings.exe" /init' $R3
-  IntCmp $R3 0 init_ok
-  IfSilent init_ok
-  MessageBox MB_ICONEXCLAMATION "BambooIME 用户数据初始化未完成（退出码 $R3）。请稍后在设置中心检查数据目录。"
+  IntCmp $R3 0 init_ok init_failed init_failed
+  init_failed:
+    ; Exit 3 is the normal "no usable profile" state, not a broken install.
+    ; Keep native files untouched and pre-select the setup wizard on the finish page.
+    ${If} $R3 == 3
+      StrCpy $NeedsSetup "1"
+      Goto init_done
+    ${EndIf}
+    IfSilent init_done
+    MessageBox MB_ICONEXCLAMATION "$(INITFAILED)"
+    Goto init_done
   init_ok:
+    ; /init has completed its deployment while the service was stopped. Start only
+    ; now, without another deployment. This flag is inherited by the new process.
+    System::Call 'kernel32::SetEnvironmentVariable(t "BAMBOOIME_SKIP_AUTO_DEPLOY", t "1")'
+    Exec '"$INSTDIR\WeaselServer.exe"'
+    System::Call 'kernel32::SetEnvironmentVariable(t "BAMBOOIME_SKIP_AUTO_DEPLOY", t "")'
+  init_done:
 
   ; Write the uninstall keys for Windows
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "$(DISPLAYNAME)"
@@ -417,11 +451,6 @@ Section "BambooIME"
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoRepair" 1
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; Always use a non-interactive deploy.  The legacy /install path opens the
-  ; old Switcher/UIStyle dialogs on first run; BambooIME uses settings.exe
-  ; /wizard from the optional finish-page checkbox instead.
-  ExecWait "$INSTDIR\WeaselDeployer.exe /deploy"
-
   ; don't redirect on 64 bit system for auto run setting
   ${If} ${IsNativeARM64}
     SetRegView 64
@@ -430,8 +459,6 @@ Section "BambooIME"
   ${Endif}
   ; Write autorun key
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "BambooIMEServer" "$INSTDIR\WeaselServer.exe"
-  ; Start the BambooIME server
-  Exec "$INSTDIR\WeaselServer.exe"
 
   ; The TSF text service loads the UI DLL into every program using the input
   ; method. Restart those programs so the new build is active right away.

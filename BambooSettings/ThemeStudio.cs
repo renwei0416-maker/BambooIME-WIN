@@ -596,6 +596,7 @@ namespace BambooIME
                 int n = 1;
                 while (File.Exists(backup)) backup = Path.Combine(dir, name + "." + (n++));
                 File.Copy(path, backup, false);
+                try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
                 return backup;
             }
             catch { return null; }
@@ -1389,6 +1390,7 @@ namespace BambooIME
                         if (Directory.Exists(src)) CopyFolder(src, Path.Combine(backupRoot, name));
                     }
                     log.Add("旧主题目录已备份到：" + backupRoot);
+                    try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
                 }
                 catch (Exception ex) { log.Add("备份旧主题目录失败：" + ex.Message); }
             }
@@ -1431,6 +1433,7 @@ namespace BambooIME
                 string backup = Path.Combine(backupDir, "Bamboo-before-seed-meta-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".yaml");
                 File.WriteAllText(backup, text, new UTF8Encoding(false));
                 log.Add("已备份旧 themes/Bamboo.yaml 到：" + backup);
+                try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
             }
             catch (Exception ex) { log.Add("备份 themes/Bamboo.yaml 失败（继续合并）：" + ex.Message); }
             WriteAtomic(bambooPath, DefaultThemeBanner + TYaml.Emit(root));
@@ -2016,10 +2019,10 @@ namespace BambooIME
             return Path.Combine(DataStore.BackupsDir, tag + "." + profile + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".yaml");
         }
 
-        private static void TryRestore(string backup, string target)
+        private static bool TryRestore(string backup, string target)
         {
-            if (backup == null || !File.Exists(backup)) return;
-            try { File.Copy(backup, target, true); } catch { }
+            if (backup == null || !File.Exists(backup)) return false;
+            try { File.Copy(backup, target, true); return true; } catch { return false; }
         }
 
         /// <summary>
@@ -2074,10 +2077,17 @@ namespace BambooIME
             ToolResult applied = RimeBridge.ApplyPatch(lines.ToArray(), "weasel");
             if (!applied.Ok)
             {
-                if (existedBefore) TryRestore(backupPath, weaselCustom);
+                bool restored = !existedBefore || TryRestore(backupPath, weaselCustom);
+                string backupNote = "";
+                if (existedBefore && backupPath != null)
+                {
+                    // 回滚成功则临时备份已无用途，删除；恢复失败时保留备份供人工抢救。
+                    if (restored) DataRetention.TryDeleteFile(backupPath);
+                    else backupNote = "；旧配置恢复失败，备份保留在：" + backupPath;
+                }
                 result.Ok = false; result.ExitCode = applied.ExitCode;
                 result.Output = applied.Output;
-                result.Error = "主题写入失败（已回滚 weasel.custom.yaml）：" + applied.ToMessage();
+                result.Error = (restored ? "主题写入失败（已回滚 weasel.custom.yaml）：" : "主题写入失败（回滚 weasel.custom.yaml 失败）：") + applied.ToMessage() + backupNote;
                 return result;
             }
             // /bamboo-apply 保存 weasel.custom.yaml 后，Configurator::ApplyCustomPatch 末尾已执行
@@ -2088,12 +2098,13 @@ namespace BambooIME
             if (auto.HasValue) SetCandidateAuto(state, auto.Value);
             SyncActiveTheme(state, lightRoot, roles.Light);
             try { DataStore.SaveState(state); } catch (Exception ex) { warnings.Add("保存 bamboo.json 失败：" + ex.Message); }
+            // 写入成功，临时备份不再保留。
+            if (backupPath != null) DataRetention.TryDeleteFile(backupPath);
             StringBuilder sb = new StringBuilder();
             bool autoOut = auto.HasValue ? auto.Value : GetCandidateAuto(state);
             sb.Append("主题已应用：").Append(roles.Light.File);
             if (autoOut) sb.Append("（跟随系统：浅 ").Append(roles.Light.Scheme).Append(" / 深 ").Append(roles.Dark.Scheme).Append("）");
             else sb.Append("（固定 ").Append(roles.Light.Scheme).Append("，不随系统深浅色切换）");
-            if (backupPath != null && existedBefore) sb.Append("；旧配置备份：").Append(backupPath);
             if (warnings.Count > 0)
             {
                 sb.Append("；警告 ").Append(warnings.Count).Append(" 项：");

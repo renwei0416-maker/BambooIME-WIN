@@ -60,6 +60,24 @@ fs::path WeaselSharedDataPath() {
   return fs::path(_path).remove_filename().append("data");
 }
 
+bool IsWeaselUserDataUsable() {
+  std::error_code error;
+  fs::path profile = WeaselUserDataPath();
+  if (!fs::is_directory(profile, error) || error) return false;
+  for (fs::directory_iterator it(profile, error), end;
+       !error && it != end; it.increment(error)) {
+    std::error_code file_error;
+    if (!it->is_regular_file(file_error) || file_error) continue;
+    std::wstring name = it->path().filename().wstring();
+    const std::wstring suffix = L".schema.yaml";
+    if (name.size() > suffix.size() &&
+        _wcsicmp(name.c_str() + name.size() - suffix.size(),
+                 suffix.c_str()) == 0)
+      return true;
+  }
+  return false;
+}
+
 std::string GetCustomResource(const char* name, const char* type) {
   const HINSTANCE module = 0;  // main executable
   HRSRC hRes = FindResourceA(module, name, type);

@@ -35,6 +35,9 @@ inline std::wstring getUsername() {
 // data directories
 std::filesystem::path WeaselSharedDataPath();
 std::filesystem::path WeaselUserDataPath();
+// True only for an existing profile directory containing at least one scheme source.
+// Callers must check this before creating files or initializing Rime.
+bool IsWeaselUserDataUsable();
 inline fs::path WeaselLogPath() {
   WCHAR _path[MAX_PATH] = {0};
   // default location

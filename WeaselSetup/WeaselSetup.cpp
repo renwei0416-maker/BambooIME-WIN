@@ -229,14 +229,45 @@ static int RestartHosts(bool silent) {
   return 0;
 }
 
+// Input language profile used when no previous profile is remembered and the
+// installer did not pass an explicit language switch. Mirrors the Windows
+// display language: Traditional/Hong Kong/Macau/Singapore Chinese variants get
+// their matching TSF profile, everything else keeps Simplified Chinese.
+static std::wstring default_profile_from_ui_language() {
+  const LANGID ui = GetUserDefaultUILanguage();
+  if (PRIMARYLANGID(ui) == LANG_CHINESE) {
+    switch (SUBLANGID(ui)) {
+      case SUBLANG_CHINESE_TRADITIONAL:
+        return L"hant";
+      case SUBLANG_CHINESE_HONGKONG:
+        return L"hongkong";
+      case SUBLANG_CHINESE_MACAU:
+        return L"macau";
+      case SUBLANG_CHINESE_SINGAPORE:
+        return L"singapore";
+    }
+  }
+  return L"hans";
+}
+
 static int CustomInstall(bool installing) {
   std::wstring profile = L"hans";
   bool silent = false;
   std::wstring user_dir;
 
+  // install.nsi sets this around its WeaselSetup.exe /i call. The installer
+  // already has pages for the install directory and the user data directory,
+  // so WeaselSetup's legacy "install options" dialog (input language + user
+  // folder) must not ask for the folder a second time on a fresh registry.
+  WCHAR installer_flag[8] = {0};
+  bool launched_by_installer =
+      GetEnvironmentVariableW(L"BAMBOOIME_INSTALLER", installer_flag,
+                              _countof(installer_flag)) > 0;
+
   const WCHAR KEY[] = L"Software\\BambooIME";
   HKEY hKey;
   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+  bool profile_remembered = false;
   if (ret == ERROR_SUCCESS) {
     WCHAR value[MAX_PATH];
     DWORD len = sizeof(value);
@@ -251,6 +282,7 @@ static int CustomInstall(bool installing) {
     ret = RegQueryValueEx(hKey, L"Profile", NULL, &type, (LPBYTE)value, &len);
     if (ret == ERROR_SUCCESS && type == REG_SZ && value[0] != L'\0') {
       profile = value;
+      profile_remembered = true;
       if (installing)
         silent = true;
     } else {
@@ -258,11 +290,19 @@ static int CustomInstall(bool installing) {
       ret = RegQueryValueEx(hKey, L"Hant", NULL, &type, (LPBYTE)&data, &len);
       if (ret == ERROR_SUCCESS && type == REG_DWORD) {
         profile = (data != 0) ? L"hant" : L"hans";
+        profile_remembered = true;
         if (installing)
           silent = true;
       }
     }
     RegCloseKey(hKey);
+  }
+  if (installing && launched_by_installer) {
+    // The installer-driven flow is unattended from WeaselSetup's point of view:
+    // no extra dialog, success MessageBox or language-profile warning box.
+    silent = true;
+    if (!profile_remembered)
+      profile = default_profile_from_ui_language();
   }
   bool _has_installed = !installing && has_installed();
   if (!silent) {
@@ -311,10 +351,6 @@ static int CustomInstall(bool installing) {
                MB_ICONERROR | MB_OK);
     return 1;
   }
-  WCHAR installer_flag[8] = {0};
-  bool launched_by_installer =
-      GetEnvironmentVariableW(L"BAMBOOIME_INSTALLER", installer_flag,
-                              _countof(installer_flag)) > 0;
   if (_has_installed && !launched_by_installer) {
     std::wstring dir(install_dir());
     std::thread th([dir]() {

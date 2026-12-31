@@ -156,7 +156,6 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
   }
 
   if (!wcscmp(L"/userdir", lpstrCmdLine)) {
-    CreateDirectory(WeaselUserDataPath().c_str(), NULL);
     WeaselServerApp::explore(WeaselUserDataPath());
     return 0;
   }
@@ -213,7 +212,12 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     return 0;
   }
 
-  CreateDirectory(WeaselUserDataPath().c_str(), NULL);
+  if (!IsWeaselUserDataUsable()) {
+    LOG(ERROR) << "active user profile is missing or has no schema; refusing to start";
+    _Module.Term();
+    ::CoUninitialize();
+    return 2;
+  }
 
   int nRet = 0;
   try {

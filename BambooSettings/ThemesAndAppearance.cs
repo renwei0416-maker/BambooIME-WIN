@@ -1084,6 +1084,7 @@ namespace BambooIME
                     if (_src.CustomPath != null && File.Exists(_src.CustomPath)) { File.Copy(_src.CustomPath, Path.Combine(dir, _src.CustomRelativePath), true); File.Delete(_src.CustomPath); }
                     if (_src.BuildPath != null && File.Exists(_src.BuildPath)) { File.Copy(_src.BuildPath, Path.Combine(dir, stem + ".yaml"), true); File.Delete(_src.BuildPath); }
                 });
+                try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
                 Dictionary<string, object> state = DataStore.LoadState();
                 ThemeRoles applied = ThemeStudio.GetRoles(state);
                 bool changed = false;

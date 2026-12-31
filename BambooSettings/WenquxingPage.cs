@@ -96,24 +96,31 @@ namespace BambooIME
             _builtinNote = AddWrap(builtin, "", 9f, false, P.Muted, 24, 96 + builtinRows * 40, 640);
 
             // ── 用户词包 ────────────────────────────────────────────
-            CardPanel user = NewCard(340);
+            CardPanel user = NewCard(364);
             AddLabel(user, "用户词包", 12f, true, P.Text, 24, 18);
-            AddWrap(user, "导入已有的 .bwx 文件：先校验 BWX1 词包格式，再复制到数据根目录 wenquxing；同一 id 会被替换。导入后在列表里勾选并点「保存设置」启用。", 9f, false, P.Muted, 24, 50, 640);
+            AddWrap(user, "导入已有的 .bwx 文件，或从 .txt 文本生成新的词包：导入先校验 BWX1 格式；生成以文件名作为词包名称，编译并校验 BWX1 后保存到数据根目录 wenquxing。导入或生成后在列表里勾选并点「保存设置」启用。", 9f, false, P.Muted, 24, 50, 640);
             Button import = new Button
             {
                 Text = "导入 .bwx…", Font = fieldFont, BackColor = P.Surface, ForeColor = P.Text,
                 FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand
             };
-            AddButton(user, import, 24, 104, 120, 32);
+            AddButton(user, import, 24, 100, 120, 32);
             import.Click += delegate { ImportPack(); };
-            _packsNote = AddLabel(user, "未导入用户词包。", 9f, false, P.Muted, 160, 112);
+            Button generate = new Button
+            {
+                Text = "生成文曲星词包…", Font = fieldFont, BackColor = P.Surface, ForeColor = P.Text,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand
+            };
+            AddButton(user, generate, 152, 100, 150, 32);
+            generate.Click += delegate { GeneratePack(); };
+            _packsNote = AddWrap(user, "未导入用户词包。", 9f, false, P.Muted, 24, 140, 640);
             _userList = new Panel
             {
-                Location = new Point(24, 152), Size = new Size(640, 138),
+                Location = new Point(24, 172), Size = new Size(640, 138),
                 BackColor = P.Bg, AutoScroll = true, BorderStyle = BorderStyle.FixedSingle
             };
             user.Controls.Add(_userList);
-            AddWrap(user, "保存位置：" + WenquxingPacks.FolderPath + "。内置词包目录：" + WenquxingPacks.BuiltinFolderPath, 9f, false, P.Muted, 24, 296, 640);
+            AddWrap(user, "保存位置：" + WenquxingPacks.FolderPath + "。内置词包目录：" + WenquxingPacks.BuiltinFolderPath, 9f, false, P.Muted, 24, 318, 640);
 
             // ── 显示与查词 ──────────────────────────────────────────
             CardPanel display = NewCard(520);
@@ -414,11 +421,63 @@ namespace BambooIME
                         _checkedIds.Add(info.Id);
                         ReloadUserPacks();
                         _packsNote.Text = "已导入「" + info.Title + "」并通过 BWX1 校验，点「保存设置」后启用。";
+                        ReflowCards();
                     }
                     catch (Exception ex)
                     {
                         _packsNote.Text = "词包导入失败，未改动已有词包。";
+                        ReflowCards();
                         Form.ShowError("导入文曲星词包失败", ex.Message);
+                    }
+                }
+            }
+            finally { _packBusy = false; }
+        }
+
+        private void GeneratePack()
+        {
+            if (_packBusy) return;
+            _packBusy = true;
+            try
+            {
+                using (OpenFileDialog dialog = new OpenFileDialog())
+                {
+                    dialog.Title = "选择要生成文曲星词包的文本文件";
+                    dialog.Filter = "文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*";
+                    dialog.Multiselect = false;
+                    if (dialog.ShowDialog(Form) != DialogResult.OK) return;
+                    string path = dialog.FileName;
+                    try
+                    {
+                        string title = System.IO.Path.GetFileNameWithoutExtension(path).Trim();
+                        if (title.Length == 0)
+                        {
+                            _packsNote.Text = "无法从文件名得到词包名称，词包未生成。";
+                            ReflowCards();
+                            Form.ShowError("生成文曲星词包失败", "文件名去掉扩展名后为空，请重命名文本文件后再试。");
+                            return;
+                        }
+                        string id = WenquxingPacks.GeneratedIdForTitle(title);
+                        string target = WenquxingPacks.UserFilePath(id);
+                        if (System.IO.File.Exists(target))
+                        {
+                            if (MessageBox.Show(Form, "已存在由同名文本生成的词包「" + title + "」（" + id + "）。\n\n继续会重新生成并替换它：先写临时文件，校验通过后才替换。是否继续？",
+                                    "替换文曲星词包", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                                return;
+                        }
+                        WenquxingPackInfo info = null;
+                        RunBusy(Form, delegate { info = WenquxingPacks.GenerateFromTxt(path); });
+                        if (info == null) return;
+                        _checkedIds.Add(info.Id);
+                        ReloadUserPacks();
+                        _packsNote.Text = "已生成「" + info.Title + "」（" + info.Id + "），点「保存设置」后启用。";
+                        ReflowCards();
+                    }
+                    catch (Exception ex)
+                    {
+                        _packsNote.Text = "词包生成失败，未改动已有词包。";
+                        ReflowCards();
+                        Form.ShowError("生成文曲星词包失败", ex.Message);
                     }
                 }
             }
@@ -444,10 +503,12 @@ namespace BambooIME
                     _checkedIds.Remove(id);
                     ReloadUserPacks();
                     _packsNote.Text = "已删除词包「" + match.Title + "」，立即停止使用。";
+                    ReflowCards();
                 }
                 catch (Exception ex)
                 {
                     _packsNote.Text = "词包删除失败。";
+                    ReflowCards();
                     Form.ShowError("删除文曲星词包失败", ex.Message);
                 }
             }

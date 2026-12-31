@@ -121,11 +121,18 @@ void RimeWithWeaselHandler::Initialize() {
   LOG(INFO) << "Initializing la rime.";
   LOG(INFO) << "calling rime_api->initialize";
   rime_api->initialize(NULL);
-  LOG(INFO) << "starting Rime maintenance";
-  if (rime_api->start_maintenance(/*full_check = */ False)) {
-    m_disabled = true;
-    LOG(INFO) << "waiting for Rime maintenance";
-    rime_api->join_maintenance_thread();
+  WCHAR skipAutoDeploy[8] = {0};
+  if (GetEnvironmentVariableW(L"BAMBOOIME_SKIP_AUTO_DEPLOY", skipAutoDeploy,
+                              _countof(skipAutoDeploy)) > 0 &&
+      skipAutoDeploy[0] == L'1') {
+    LOG(INFO) << "skipping Rime maintenance for explicit wizard/install deployment";
+  } else {
+    LOG(INFO) << "starting Rime maintenance";
+    if (rime_api->start_maintenance(/*full_check = */ False)) {
+      m_disabled = true;
+      LOG(INFO) << "waiting for Rime maintenance";
+      rime_api->join_maintenance_thread();
+    }
   }
 
   RimeConfig config = {NULL};

@@ -38,7 +38,9 @@ namespace BambooIME
         {
             IsServerRunning = delegate { return RimeBridge.IsServerRunning() || RimeBridge.IsVoiceRunning(); };
             StopServer = RimeBridge.StopInputServices;
-            StartServer = RimeBridge.StartServer;
+            // Restored/redeployed services already have final files on disk. Suppress Rime's
+            // automatic maintenance so they cannot launch a second build after our explicit one.
+            StartServer = delegate { RimeBridge.StartServer(true); };
             Deploy = RimeBridge.Deploy;
             SwitchProfile = delegate(string profileId) { return RimeBridge.SwitchProfile(profileId); };
             Download = DefaultDownload;
@@ -178,20 +180,20 @@ namespace BambooIME
                 if (prepareError != null) return outcome;
 
                 string target = Path.Combine(DataStore.Root, WanxiangCatalog.ProId);
+                outcome.Stage = "停止输入法服务";
+                SetStatus("正在停止输入法服务 …");
+                wasRunning = IsServerRunning();
+                StopServer();
+                if (IsServerRunning())
+                {
+                    outcome.Error = "无法停止输入法服务（竹韵 WeaselServer 或 BambooVoice 仍在运行），已中止；方案包未改动。请稍后重试。";
+                    return outcome;
+                }
+                serviceStopped = true;
+                outcome.ServiceStopped = true;
+
                 if (overwrite)
                 {
-                    outcome.Stage = "停止输入法服务";
-                    SetStatus("正在停止输入法服务 …");
-                    wasRunning = IsServerRunning();
-                    StopServer();
-                    if (IsServerRunning())
-                    {
-                        outcome.Error = "无法停止输入法服务（竹韵 WeaselServer 或 BambooVoice 仍在运行），已中止；方案包未改动。请稍后重试。";
-                        return outcome;
-                    }
-                    serviceStopped = true;
-                    outcome.ServiceStopped = true;
-
                     outcome.Stage = "备份方案包";
                     SetStatus("正在备份 wanxiang-pro …");
                     try
@@ -239,13 +241,6 @@ namespace BambooIME
                 }
                 outcome.SchemaId = schemaId;
 
-                if (serviceStopped)
-                {
-                    SetStatus("正在启动输入法服务 …");
-                    StartServer();
-                    serviceStopped = false;
-                }
-
                 outcome.Stage = "写入配置";
                 SetStatus("正在写入配置 …");
                 string err;
@@ -259,7 +254,8 @@ namespace BambooIME
                 outcome.Stage = "部署";
                 SetStatus("正在切换到万象 Pro 方案包并重新部署 …");
                 ToolResult result;
-                if (DataStore.GetActiveProfile(DataStore.LoadState()) != WanxiangCatalog.ProId)
+                bool switched = DataStore.GetActiveProfile(DataStore.LoadState()) != WanxiangCatalog.ProId;
+                if (switched)
                     result = SwitchProfile(WanxiangCatalog.ProId);
                 else
                     result = Deploy();
@@ -268,6 +264,13 @@ namespace BambooIME
                     outcome.Error = "部署失败：" + result.ToMessage();
                     return outcome;
                 }
+                if (!switched)
+                {
+                    SetStatus("正在启动输入法服务 …");
+                    StartServer();
+                }
+                serviceStopped = false;
+                outcome.ServiceStopped = false;
 
                 outcome.Stage = "完成";
                 outcome.Ok = true;
@@ -296,6 +299,8 @@ namespace BambooIME
         public WizardProOutcome Redeploy(bool shuangpin, string scheme, int aux)
         {
             WizardProOutcome outcome = new WizardProOutcome { Stage = "准备" };
+            bool wasRunning = false;
+            bool serviceStopped = false;
             try
             {
                 string target = Path.Combine(DataStore.Root, WanxiangCatalog.ProId);
@@ -306,6 +311,18 @@ namespace BambooIME
                     return outcome;
                 }
                 outcome.SchemaId = schemaId;
+
+                outcome.Stage = "停止输入法服务";
+                SetStatus("正在停止输入法服务 …");
+                wasRunning = IsServerRunning();
+                StopServer();
+                if (IsServerRunning())
+                {
+                    outcome.Error = "无法停止输入法服务（竹韵 WeaselServer 或 BambooVoice 仍在运行），已中止；方案包未改动。请稍后重试。";
+                    return outcome;
+                }
+                serviceStopped = true;
+                outcome.ServiceStopped = true;
 
                 outcome.Stage = "写入配置";
                 SetStatus("正在写入配置 …");
@@ -320,7 +337,8 @@ namespace BambooIME
                 outcome.Stage = "部署";
                 SetStatus("正在切换到万象 Pro 方案包并重新部署 …");
                 ToolResult result;
-                if (DataStore.GetActiveProfile(DataStore.LoadState()) != WanxiangCatalog.ProId)
+                bool switched = DataStore.GetActiveProfile(DataStore.LoadState()) != WanxiangCatalog.ProId;
+                if (switched)
                     result = SwitchProfile(WanxiangCatalog.ProId);
                 else
                     result = Deploy();
@@ -329,6 +347,13 @@ namespace BambooIME
                     outcome.Error = "部署失败：" + result.ToMessage();
                     return outcome;
                 }
+                if (!switched)
+                {
+                    SetStatus("正在启动输入法服务 …");
+                    StartServer();
+                }
+                serviceStopped = false;
+                outcome.ServiceStopped = false;
 
                 outcome.Stage = "完成";
                 outcome.Ok = true;
@@ -339,9 +364,16 @@ namespace BambooIME
                 outcome.Error = DescribeFileFailure(ex);
                 return outcome;
             }
+            finally
+            {
+                if (!outcome.Ok && serviceStopped && wasRunning)
+                {
+                    try { StartServer(); } catch { }
+                }
+            }
         }
 
-        /// <summary>把整个方案包目录（含 build 与 custom）复制到 .bamboo\backups 下的新目录，并校验每个文件，返回备份路径。</summary>
+        /// <summary>把方案包目录（含 custom，排除顶层 build）复制到 .bamboo\backups 下的新目录，并校验每个文件，返回备份路径。</summary>
         public static string BackupDirectory(string sourceDir, string prefix = "wanxiang-pro")
         {
             if (!Directory.Exists(sourceDir)) throw new DirectoryNotFoundException("方案包目录不存在：" + sourceDir);
@@ -354,8 +386,8 @@ namespace BambooIME
                 dest = Path.Combine(DataStore.BackupsDir, prefix + "-" + stamp + "-" + suffix++);
             try
             {
-                CopyTree(sourceDir, dest);
-                SortedDictionary<string, string> sourcePrint = Fingerprint(sourceDir);
+                CopyTree(sourceDir, dest, true);
+                SortedDictionary<string, string> sourcePrint = Fingerprint(sourceDir, true);
                 SortedDictionary<string, string> backupPrint = Fingerprint(dest);
                 if (!SameFingerprint(sourcePrint, backupPrint))
                     throw new IOException("备份后的文件清单、大小或 SHA-256 与源目录不一致。");
@@ -366,10 +398,17 @@ namespace BambooIME
                 throw;
             }
             DataStore.Log("wizard backup verified " + sourceDir + " -> " + dest);
+            try { DataRetention.PruneBackups(DataStore.BackupsDir); } catch { }
             return dest;
         }
 
-        internal static void CopyTree(string sourceDir, string destDir)
+        /// <summary>复制目录树。skipTopBuild 为 true 时跳过顶层 build 目录（自动备份不保存编译产物）。</summary>
+        internal static void CopyTree(string sourceDir, string destDir, bool skipTopBuild = false)
+        {
+            CopyTreeCore(sourceDir, destDir, skipTopBuild, true);
+        }
+
+        private static void CopyTreeCore(string sourceDir, string destDir, bool skipTopBuild, bool top)
         {
             DirectoryInfo source = new DirectoryInfo(sourceDir);
             Directory.CreateDirectory(destDir);
@@ -383,20 +422,21 @@ namespace BambooIME
             {
                 if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("备份目录含重解析点，无法保证完整复制：" + child.FullName);
-                CopyTree(child.FullName, Path.Combine(destDir, child.Name));
+                if (top && skipTopBuild && string.Equals(child.Name, "build", StringComparison.OrdinalIgnoreCase)) continue;
+                CopyTreeCore(child.FullName, Path.Combine(destDir, child.Name), false, false);
             }
         }
 
-        /// <summary>递归记录目录、文件名、长度和 SHA-256；目录被服务占用或正在变化时校验会失败。</summary>
-        internal static SortedDictionary<string, string> Fingerprint(string root)
+        /// <summary>递归记录目录、文件名、长度和 SHA-256；目录被服务占用或正在变化时校验会失败。skipTopBuild 为 true 时排除顶层 build。</summary>
+        internal static SortedDictionary<string, string> Fingerprint(string root, bool skipTopBuild = false)
         {
             SortedDictionary<string, string> map = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string full = Path.GetFullPath(root).TrimEnd('\\', '/');
-            CollectFingerprint(new DirectoryInfo(full), full, "", map);
+            CollectFingerprint(new DirectoryInfo(full), full, "", map, skipTopBuild, true);
             return map;
         }
 
-        private static void CollectFingerprint(DirectoryInfo dir, string root, string relative, SortedDictionary<string, string> map)
+        private static void CollectFingerprint(DirectoryInfo dir, string root, string relative, SortedDictionary<string, string> map, bool skipTopBuild, bool top)
         {
             foreach (FileInfo file in dir.GetFiles())
             {
@@ -411,11 +451,12 @@ namespace BambooIME
             }
             foreach (DirectoryInfo child in dir.GetDirectories())
             {
+                if (top && skipTopBuild && string.Equals(child.Name, "build", StringComparison.OrdinalIgnoreCase)) continue;
                 if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("目录含重解析点，无法保证完整复制：" + child.FullName);
                 string rel = string.IsNullOrEmpty(relative) ? child.Name : Path.Combine(relative, child.Name);
                 map["D:" + rel] = "";
-                CollectFingerprint(child, root, rel, map);
+                CollectFingerprint(child, root, rel, map, false, false);
             }
         }
 

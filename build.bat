@@ -8,9 +8,10 @@ if exist env.bat call env.bat
 
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
 
+rem BambooIME 当前发布版本；默认值须与已发布版本一致，避免未传环境变量时生成错误版本号。
 if not defined VERSION_MAJOR set VERSION_MAJOR=0
 if not defined VERSION_MINOR set VERSION_MINOR=0
-if not defined VERSION_PATCH set VERSION_PATCH=1
+if not defined VERSION_PATCH set VERSION_PATCH=6
 
 if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
 if not defined WEASEL_BUILD set WEASEL_BUILD=0
@@ -394,7 +395,7 @@ rem to the binaries so the output directory is directly runnable.
     /out:output\BambooVoice.exe /win32icon:bamboo\app.ico ^
     /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll ^
     /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll ^
-    BambooVoice\*.cs BambooSettings\VoiceConfig.cs BambooSettings\JsonUtil.cs
+    BambooVoice\*.cs BambooSettings\VoiceConfig.cs BambooSettings\JsonUtil.cs BambooSettings\DataRetention.cs
   if errorlevel 1 exit /b 1
   rem sherpa-onnx 2.0.4 runtime (Apache-2.0) + onnxruntime CPU provider, vendored under bamboo\voice\runtime.
   copy /Y bamboo\voice\runtime\sherpa-onnx-c-api.dll output\sherpa-onnx-c-api.dll >nul
@@ -420,8 +421,12 @@ rem to the binaries so the output directory is directly runnable.
   if errorlevel 1 exit /b 1
   copy /Y bamboo\THIRD-PARTY-NOTICES.txt output\THIRD-PARTY-NOTICES.txt >nul
   if errorlevel 1 exit /b 1
-  if not exist output\seed\profiles mkdir output\seed\profiles
-  xcopy /E /I /Y /Q bamboo\seed\profiles output\seed\profiles >nul
+  rem 内置 Bamboo_wanxiang 快照：首启从它预装 Base，向导也从它本地生成 Base/Pro。
+  if exist output\seed\wanxiang rmdir /S /Q output\seed\wanxiang
+  if exist output\seed\wanxiang exit /b 1
+  if not exist output\seed\wanxiang mkdir output\seed\wanxiang
+  if errorlevel 1 exit /b 1
+  xcopy /Y /Q bamboo\seed\wanxiang\*.zip output\seed\wanxiang\ >nul
   if errorlevel 1 exit /b 1
   rem 暂存内置五笔与郑码方案包；运行时仅在向导确认后解压。
   if not exist output\seed\input mkdir output\seed\input

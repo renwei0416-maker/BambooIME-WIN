@@ -140,7 +140,7 @@ namespace BambooIME
 
         public static string ProductVersion
         {
-            get { return "0.0.5"; }
+            get { return "0.0.6"; }
         }
 
         private static void RefreshProbe()
@@ -409,147 +409,93 @@ namespace BambooIME
             return nodes;
         }
 
-        private static void StripManagedBlock(List<string> lines, out List<string> outside, out List<string> preserved)
+        private static readonly string[] MountKeys = new string[]
         {
-            outside = new List<string>();
-            preserved = new List<string>();
-            bool inside = false;
-            List<string> block = new List<string>();
-            foreach (string line in lines)
-            {
-                string trimmed = line.Trim();
-                if (!inside && trimmed.StartsWith(BeginMarker)) { inside = true; continue; }
-                if (inside)
-                {
-                    if (trimmed.StartsWith(EndMarker)) inside = false;
-                    else block.Add(line);
-                    continue;
-                }
-                outside.Add(line);
-            }
-            // 托管块由本程序重写，但用户在块内额外添加的其它 patch 键仍要保留。
-            int patch = YamlStore.FindTopLevelKey(block, "patch");
-            if (patch < 0) return;
-            int i = patch + 1;
-            while (i < block.Count)
-            {
-                if (string.IsNullOrWhiteSpace(block[i])) { i++; continue; }
-                int ind = YamlStore.Indent(block[i]);
-                if (ind <= 0) { i++; continue; }
-                if (Regex.IsMatch(block[i], @"^[ \t]+(?:speller/algebra|translator/(?:enable_user_dict|contextual_suggestions|enable_completion))\s*:"))
-                {
-                    int j = i + 1;
-                    while (j < block.Count)
-                    {
-                        if (string.IsNullOrWhiteSpace(block[j])) { j++; continue; }
-                        if (YamlStore.Indent(block[j]) <= ind) break;
-                        j++;
-                    }
-                    i = j;
-                    continue;
-                }
-                preserved.Add(block[i]);
-                i++;
-            }
+            "translator/dictionary", "translator/prism",
+            "user_dict_set/dictionary", "user_dict_set/prism",
+            "add_user_dict/dictionary", "add_user_dict/prism"
+        };
+
+        /// <summary>读取 custom.yaml 中托管块内部的已有设置（块外用户区不读、不猜）。</summary>
+        private static WanxiangTuningState ReadManagedSettings(IList<string> lines)
+        {
+            List<string> inner = ManagedBlocks.InnerLines(lines, BeginMarker, EndMarker);
+            if (inner == null) return new WanxiangTuningState();
+            return WanxiangTuning.FromCustomLines(inner);
         }
 
-        /// <summary>把托管的 speller/algebra 节点写入 &lt;schemaId&gt;.custom.yaml，保留块外内容。</summary>
+        /// <summary>把托管的 speller/algebra 节点写入 &lt;schemaId&gt;.custom.yaml 的托管块；块外内容原样。</summary>
         public static string WriteManagedBlock(string profileDir, string schemaId, List<string> nodes, out string error)
         {
             error = null;
             string file = Path.Combine(profileDir, schemaId + ".custom.yaml");
-            List<string> lines = new List<string>();
-            try { if (File.Exists(file)) lines = new List<string>(YamlStore.ReadAllLines(file)); }
+            string text = "";
+            try { if (File.Exists(file)) text = File.ReadAllText(file); }
             catch (Exception ex) { error = "读取 " + file + " 失败：" + ex.Message; return null; }
-            WanxiangTuningState existing = WanxiangTuning.FromCustomLines(lines);
+            WanxiangTuningState existing = ReadManagedSettings(RawYaml.Parse(text).Lines);
             return WriteManagedBlockForTuning(profileDir, schemaId, nodes, existing, out error);
         }
 
         /// <summary>
-        /// 写入编码节点与万象设置（开关、模糊音）。existingSettings 的 Has* 决定是否显式写对应
-        /// translator 键；Fuzzy 中已选的模糊音会排在编码引用之前。
+        /// 只改托管块里的托管键：speller/algebra（模糊音 + 编码节点）、translator 三开关（settings.Has* 为真时显式写）、
+        /// 受管主方案的 6 个 bamboo 挂载键。块外（用户区）不解析、不校验、不改写。
         /// </summary>
         public static string WriteManagedBlockForTuning(string profileDir, string schemaId, List<string> nodes, WanxiangTuningState settings, out string error)
         {
             error = null;
             string file = Path.Combine(profileDir, schemaId + ".custom.yaml");
-            List<string> lines = new List<string>();
-            try { if (File.Exists(file)) lines = new List<string>(YamlStore.ReadAllLines(file)); }
+            string text = "";
+            try { if (File.Exists(file)) text = File.ReadAllText(file); }
             catch (Exception ex) { error = "读取 " + file + " 失败：" + ex.Message; return null; }
+            PatchBlockEditor editor = PatchBlockEditor.Open(text, BeginMarker, EndMarker, out error);
+            if (editor == null) return null;
+            if (settings == null) settings = new WanxiangTuningState();
 
-            List<string> outside, preserved;
-            StripManagedBlock(lines, out outside, out preserved);
-            while (outside.Count > 0 && string.IsNullOrWhiteSpace(outside[outside.Count - 1])) outside.RemoveAt(outside.Count - 1);
-
-            List<string> snippet = new List<string>();
-            snippet.Add("  speller/algebra:");
-            snippet.Add("    __patch:");
+            List<string> algebra = new List<string>();
+            algebra.Add("__patch:");
             HashSet<string> seen = new HashSet<string>();
             foreach (string fuzzy in WanxiangTuning.OrderedFuzzy(settings.Fuzzy))
             {
                 string node = "wanxiang_algebra:/" + fuzzy;
-                if (seen.Add(node)) snippet.Add("      - " + node);
+                if (seen.Add(node)) algebra.Add("  - " + node);
             }
             foreach (string node in nodes)
             {
                 if (string.IsNullOrEmpty(node) || node.StartsWith("wanxiang_algebra:/模糊音_")) continue;
-                if (seen.Add(node)) snippet.Add("      - " + node);
+                if (seen.Add(node)) algebra.Add("  - " + node);
             }
-            if (settings.HasUserDict) snippet.Add("  translator/enable_user_dict: " + (settings.EnableUserDict ? "true" : "false"));
-            if (settings.HasContextual) snippet.Add("  translator/contextual_suggestions: " + (settings.ContextualSuggestions ? "true" : "false"));
-            if (settings.HasCompletion) snippet.Add("  translator/enable_completion: " + (settings.EnableCompletion ? "true" : "false"));
-            snippet.AddRange(preserved);
 
-            List<string> result = new List<string>(outside);
-            int patchStart = YamlStore.FindTopLevelKey(result, "patch");
-            if (patchStart >= 0)
-            {
-                if (Regex.IsMatch(result[patchStart], @"^patch\s*:\s*\{\s*\}\s*(#.*)?$")) result[patchStart] = "patch:";
-                // 移除旧编码块与旧 translator 托管键（恢复 original 时重写后再统一插入）
-                RemovePatchKey(result, patchStart, @"^[ \t]+speller/algebra\s*:\s*(#.*)?$");
-                RemovePatchKey(result, patchStart, @"^[ \t]+translator/(enable_user_dict|contextual_suggestions|enable_completion)\s*:.*$");
-                int patchEndFinal = YamlStore.SectionEnd(result, patchStart, 0);
-                int insertAt = patchEndFinal;
-                while (insertAt - 1 > patchStart && string.IsNullOrWhiteSpace(result[insertAt - 1])) insertAt--;
-                result.InsertRange(insertAt, snippet);
-            }
-            else
-            {
-                if (result.Count > 0) result.Add("");
-                result.Add(BeginMarker);
-                result.Add("patch:");
-                result.AddRange(snippet);
-                result.Add(EndMarker);
-            }
-            try
-            {
-                YamlStore.WriteLines(file, result);
-                return file;
-            }
-            catch (Exception ex) { error = "写入 " + file + " 失败：" + ex.Message; return null; }
-        }
+            List<PatchKeySpec> specs = new List<PatchKeySpec>();
+            specs.Add(new PatchKeySpec("speller/algebra", null, algebra));
+            if (settings.HasUserDict) specs.Add(new PatchKeySpec("translator/enable_user_dict", settings.EnableUserDict ? "true" : "false", null));
+            if (settings.HasContextual) specs.Add(new PatchKeySpec("translator/contextual_suggestions", settings.ContextualSuggestions ? "true" : "false", null));
+            if (settings.HasCompletion) specs.Add(new PatchKeySpec("translator/enable_completion", settings.EnableCompletion ? "true" : "false", null));
 
-        private static void RemovePatchKey(List<string> lines, int patchStart, string pattern)
-        {
-            for (int guard = 0; guard < 32; guard++)
+            // 万象受管主方案的主词库挂载：读写都指向 bamboo，启用层由 bamboo.dict.yaml 管理。
+            string profileId = WanxiangMount.ProfileIdOf(profileDir);
+            bool mount = WanxiangMount.IsMainSchema(profileId, schemaId);
+            if (mount)
             {
-                int patchEnd = YamlStore.SectionEnd(lines, patchStart, 0);
-                int index = -1;
-                for (int i = patchStart + 1; i < patchEnd; i++)
-                    if (Regex.IsMatch(lines[i], pattern)) { index = i; break; }
-                if (index < 0) return;
-                int ind = YamlStore.Indent(lines[index]);
-                int j = index + 1;
-                while (j < lines.Count)
+                string mountError;
+                if (!WanxiangMount.Refresh(profileDir, profileId, out mountError))
                 {
-                    if (string.IsNullOrWhiteSpace(lines[j]) || lines[j].TrimStart().StartsWith("#")) { j++; continue; }
-                    if (YamlStore.Indent(lines[j]) <= ind) break;
-                    j++;
+                    error = string.IsNullOrEmpty(mountError) ? "生成词库挂载文件失败。" : mountError;
+                    return null;
                 }
-                int removeEnd = j;
-                while (removeEnd > index + 1 && string.IsNullOrWhiteSpace(lines[removeEnd - 1])) removeEnd--;
-                lines.RemoveRange(index, removeEnd - index);
+                foreach (string key in MountKeys) specs.Add(new PatchKeySpec(key, WanxiangMount.DictName, null));
             }
+
+            // 托管键里本次不再写入的（例如非受管方案上的挂载键、未显式化的 translator 开关）从块内移除。
+            List<string> removeKeys = new List<string>();
+            removeKeys.Add("speller/algebra");
+            removeKeys.Add("translator/enable_user_dict");
+            removeKeys.Add("translator/contextual_suggestions");
+            removeKeys.Add("translator/enable_completion");
+            removeKeys.AddRange(MountKeys);
+
+            if (!editor.Apply(specs, removeKeys, out error)) return null;
+            if (!ManagedBlocks.WriteAtomic(file, editor.CurrentText(), out error)) return null;
+            return file;
         }
 
         /// <summary>向导最终应用：写托管补丁、把 schema_list 设为该方案、记录为当前方案。</summary>
@@ -561,7 +507,7 @@ namespace BambooIME
             if (!YamlStore.SchemaExists(profileDir, schemaId)) { error = "方案包缺少 " + schemaId + ".schema.yaml。"; return false; }
             if (shuangpin && Array.IndexOf(Schemes, scheme) < 0) { error = "未知的双拼方案：" + scheme; return false; }
             if (pro && aux != WanxiangCatalog.AuxDirect && aux != WanxiangCatalog.AuxIndirect) { error = "Pro 方案必须选择直接或间接辅助码。"; return false; }
-            if (pro && profileId == WanxiangCatalog.BaseId) { error = "基础版方案包不含 Pro 辅助码。请先在向导中下载并安装 Pro 方案包。"; return false; }
+            if (pro && profileId == WanxiangCatalog.BaseId) { error = "基础版方案包不含 Pro 辅助码。请先在输入配置向导中选择 Wanxiang Pro 并生成。"; return false; }
             string file = WriteManagedBlock(profileDir, schemaId, BuildNodes(pro, shuangpin, scheme, aux), out error);
             if (file == null) return false;
             try
@@ -583,7 +529,7 @@ namespace BambooIME
             try { ServicePointManager.DefaultConnectionLimit = 12; } catch { }
         }
 
-        public static string UserAgent { get { return "BambooIME/0.0.5 (Windows; Weasel settings)"; } }
+        public static string UserAgent { get { return "BambooIME/0.0.6 (Windows; Weasel settings)"; } }
 
         public static string HttpGetString(string url, int timeoutMs, out string error)
         {

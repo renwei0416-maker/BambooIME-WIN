@@ -384,8 +384,9 @@ namespace BambooIME
             try
             {
                 Directory.CreateDirectory(VoicePaths.LogsDir);
-                File.AppendAllText(Path.Combine(VoicePaths.LogsDir, "voice-download.log"),
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine, new UTF8Encoding(false));
+                string file = Path.Combine(VoicePaths.LogsDir, "voice-download.log");
+                DataRetention.RotateLog(file);
+                File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine, new UTF8Encoding(false));
             }
             catch { }
         }
