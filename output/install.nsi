@@ -12,7 +12,7 @@ Unicode true
 ; General
 
 !ifndef WEASEL_VERSION
-!define WEASEL_VERSION 0.0.6
+!define WEASEL_VERSION 0.0.7
 !endif
 
 !ifndef WEASEL_BUILD

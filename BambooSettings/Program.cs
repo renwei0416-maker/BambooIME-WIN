@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("BambooIME")]
 [assembly: AssemblyProduct("BambooIME 苍竹输入法")]
 [assembly: AssemblyCopyright("Copyright © BambooIME contributors; Rime/Weasel © Rime contributors (GPLv3)")]
-[assembly: AssemblyVersion("0.0.6.0")]
-[assembly: AssemblyFileVersion("0.0.6.0")]
+[assembly: AssemblyVersion("0.0.7.0")]
+[assembly: AssemblyFileVersion("0.0.7.0")]
 
 namespace BambooIME
 {

@@ -11,7 +11,7 @@ if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
 rem BambooIME 当前发布版本；默认值须与已发布版本一致，避免未传环境变量时生成错误版本号。
 if not defined VERSION_MAJOR set VERSION_MAJOR=0
 if not defined VERSION_MINOR set VERSION_MINOR=0
-if not defined VERSION_PATCH set VERSION_PATCH=6
+if not defined VERSION_PATCH set VERSION_PATCH=7
 
 if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
 if not defined WEASEL_BUILD set WEASEL_BUILD=0
