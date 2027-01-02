@@ -882,6 +882,8 @@ namespace BambooIME
                     outcome.Ok = true;
                     outcome.Stage = "完成";
                     WanxiangExtras.SaveAuxCode(rootDir, targetId, pro ? auxCode : "");
+                    // 部署成功：只保留清理后的新方案，覆盖前的临时备份不再保留；清理失败则保留并如实显示备份路径。
+                    if (backupCreated && TryDeleteBackup(outcome.BackupDir)) outcome.BackupDir = "";
                     return outcome;
                 }
             }
@@ -957,6 +959,19 @@ namespace BambooIME
             SortedDictionary<string, string> actual = WizardProFlow.Fingerprint(target);
             if (!WizardProFlow.SameFingerprint(expected, actual))
                 throw new IOException("恢复后的方案目录与备份指纹不一致。");
+        }
+
+        /// <summary>删除覆盖前的临时备份目录；成功返回 true。目录不存在也视为已清理。</summary>
+        private static bool TryDeleteBackup(string backup)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(backup) || !Directory.Exists(backup)) return true;
+                WizardProFlow.ClearDirectoryContents(backup);
+                if (Directory.Exists(backup)) Directory.Delete(backup, false);
+                return !Directory.Exists(backup);
+            }
+            catch { return false; }
         }
     }
 }

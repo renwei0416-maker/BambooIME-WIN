@@ -77,6 +77,7 @@ namespace BambooIME
         public bool ServiceStopped;
         public bool UsedExisting;
         public bool Reinstalled;
+        public bool Restored;
     }
 
     /// <summary>
@@ -179,6 +180,7 @@ namespace BambooIME
             string tempDir = null;
             bool wasRunning = false;
             bool serviceStopped = false;
+            bool modified = false;
             try
             {
                 SetStage(outcome, "解压方案包", "正在解压 " + scheme.Title + " …");
@@ -219,6 +221,7 @@ namespace BambooIME
                         outcome.Error = "备份 " + scheme.ProfileId + " 失败，已中止（方案包未改动）：" + WizardProFlow.DescribeFileFailure(ex);
                         return outcome;
                     }
+                    modified = true;
 
                     SetStage(outcome, "清空 build", "正在清空 build 编译缓存 …");
                     try
@@ -254,6 +257,8 @@ namespace BambooIME
                     serviceStopped = false;
                     outcome.ServiceStopped = false;
                 }
+                // 覆盖部署成功：临时备份不再保留；清理失败时保留备份路径并在完成页如实显示。
+                if (applied.Ok && modified && TryDeleteBackup(outcome)) outcome.BackupDir = "";
                 return applied;
             }
             catch (Exception ex)
@@ -263,6 +268,20 @@ namespace BambooIME
             }
             finally
             {
+                // 覆盖部署中途失败：先用覆盖前的备份恢复方案包（恢复后备份本身保留，供用户核对）。
+                if (!outcome.Ok && modified && !string.IsNullOrEmpty(outcome.BackupDir))
+                {
+                    try
+                    {
+                        RestoreBackup(outcome.BackupDir, target);
+                        outcome.Restored = true;
+                    }
+                    catch (Exception restoreError)
+                    {
+                        outcome.Error += "\r\n自动恢复也未能完成：" + WizardProFlow.DescribeFileFailure(restoreError) +
+                            "\r\n覆盖前的备份仍在：" + outcome.BackupDir;
+                    }
+                }
                 if (!outcome.Ok && serviceStopped && wasRunning)
                 {
                     try { StartServer(); } catch { }
@@ -332,6 +351,36 @@ namespace BambooIME
                     try { StartServer(); } catch { }
                 }
             }
+        }
+
+        /// <summary>用覆盖前的备份恢复方案包目录（先清空目标，再复制并比对指纹）；成功后备份目录本身保留。</summary>
+        private static void RestoreBackup(string backupDir, string target)
+        {
+            if (string.IsNullOrEmpty(backupDir) || !Directory.Exists(backupDir))
+                throw new IOException("备份目录不存在，无法恢复。");
+            if (Directory.Exists(target))
+            {
+                WizardProFlow.ClearDirectoryContents(target);
+                if (Directory.Exists(target)) Directory.Delete(target, false);
+            }
+            WizardProFlow.CopyTree(backupDir, target);
+            SortedDictionary<string, string> expected = WizardProFlow.Fingerprint(backupDir);
+            SortedDictionary<string, string> actual = WizardProFlow.Fingerprint(target);
+            if (!WizardProFlow.SameFingerprint(expected, actual))
+                throw new IOException("恢复后的方案目录与备份指纹不一致。");
+        }
+
+        /// <summary>删除覆盖前的临时备份目录；成功返回 true。目录不存在也视为已清理。</summary>
+        private static bool TryDeleteBackup(BuiltInShapeOutcome outcome)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(outcome.BackupDir) || !Directory.Exists(outcome.BackupDir)) return true;
+                WizardProFlow.ClearDirectoryContents(outcome.BackupDir);
+                if (Directory.Exists(outcome.BackupDir)) Directory.Delete(outcome.BackupDir, false);
+                return !Directory.Exists(outcome.BackupDir);
+            }
+            catch { return false; }
         }
 
         private BuiltInShapeOutcome ApplyAndDeploy(BuiltInShapeScheme scheme, BuiltInShapeOutcome outcome)

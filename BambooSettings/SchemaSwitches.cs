@@ -315,6 +315,10 @@ namespace BambooIME
                 }
             }
             catch (Exception ex) { backupPath = null; error = "备份 " + file + " 失败：" + ex.Message; return false; }
+            if (backupPath != null)
+            {
+                try { DataRetention.PruneCustomPatchBackups(profileDir); } catch { }
+            }
             if (!ManagedBlocks.WriteAtomic(file, editor.CurrentText(), out error)) return false;
 
             SchemaSwitchDef check = null;

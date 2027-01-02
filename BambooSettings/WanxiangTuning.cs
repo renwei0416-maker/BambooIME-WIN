@@ -109,6 +109,10 @@ namespace BambooIME
                 }
             }
             catch (Exception ex) { backup = null; error = "备份 " + file + " 失败：" + ex.Message; return false; }
+            if (backup != null)
+            {
+                try { DataRetention.PruneCustomPatchBackups(profileDir); } catch { }
+            }
 
             WanxiangTuningState next = new WanxiangTuningState();
             next.EnableUserDict = wanted.EnableUserDict;

@@ -109,8 +109,8 @@ namespace BambooIME
 
         /// <summary>
         /// 备份当前方案。reason 写入备份目录 .bamboo-backup.json 的 reason 字段；
-        /// manual 为 true 表示用户手动“立即备份”：包含 build 目录，且不会被自动清理。
-        /// 自动备份排除顶层 build 目录。
+        /// manual 为 true 表示用户手动“立即备份”：包含 build 目录；自动备份排除顶层 build 目录。
+        /// 两类备份都受保留策略约束（方案目录内合计只保留最新 1 份），manual 仅写入标记备查。
         /// </summary>
         public string Backup(string reason, bool manual = false)
         {
@@ -118,7 +118,7 @@ namespace BambooIME
         }
 
         /// <summary>prune 为 false 时不清理旧备份：恢复流程要先备份当前状态，再读取作为恢复来源的备份目录，
-        /// 期间不能把来源备份当成“较旧的自动备份”删掉。</summary>
+        /// 等恢复完成后再统一清理。</summary>
         public string Backup(string reason, bool manual, bool prune)
         {
             if (!Directory.Exists(packageDir)) return null;
@@ -453,7 +453,7 @@ namespace BambooIME
         {
             Validate(packageDir, backupDir);
             SchemeApplier applier = new SchemeApplier(packageDir);
-            // 先备份当前状态但不清理旧备份：来源备份若没有手动标记，清理会把“较旧的自动备份”删掉。
+            // 先备份当前状态但不清理旧备份：来源备份正在被读取，不能在复制完成前删掉。
             string before = applier.Backup("restore-before", false, false);
             SchemeApplier.CopyTree(backupDir, packageDir, null);
             // 备份内容不含 build 时，恢复后删除当前 build，避免残留与新内容不匹配的编译产物。
@@ -466,9 +466,30 @@ namespace BambooIME
                 }
             }
             catch { }
-            // 恢复完成后再按保留策略清理：此时 restore-before 是最新的自动备份，旧的自动备份可删。
+            // 恢复完成后再按保留策略清理：regular 备份合计只保留最新 1 份，即刚生成的 restore-before；
+            // 更早的备份（含刚被恢复的来源备份）随之删除；体检修复备份按自身规则保留 2 份。
             try { DataRetention.PruneSchemeBackups(packageDir); } catch { }
             return before;
+        }
+
+        /// <summary>删除方案目录内全部 .backup-* 备份（含体检修复备份），返回删除的数量；无法删除的目录保留。</summary>
+        public static int CleanupAll(string packageDir)
+        {
+            int removed = 0;
+            if (string.IsNullOrEmpty(packageDir) || !Directory.Exists(packageDir)) return 0;
+            foreach (string dir in Directory.GetDirectories(packageDir))
+            {
+                try
+                {
+                    string name = Path.GetFileName(dir);
+                    if (!name.StartsWith(Prefix, StringComparison.Ordinal)) continue;
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+                    Directory.Delete(dir, true);
+                    removed++;
+                }
+                catch { }
+            }
+            return removed;
         }
 
         public static void Delete(string packageDir, string backupDir)

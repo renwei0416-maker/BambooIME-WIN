@@ -6,7 +6,7 @@ Windows 中文输入法。以小狼毫（Rime for Windows / Weasel）0.18.0 为�
 
 **相关仓库：** [Windows 版源码（当前仓库）](https://github.com/renwei0416-maker/BambooIME-WIN) · [国内镜像（CNB）](https://cnb.cool/renwei.co/BambooIME-WIN) · [Android 版](https://github.com/renwei0416-maker/BambooIME)
 
-**下载：** [GitHub Releases](https://github.com/renwei0416-maker/BambooIME-WIN/releases) · [CNB Releases](https://cnb.cool/renwei.co/BambooIME-WIN/-/releases) —— 最新版本 **v0.0.7**（64 位 Windows 8.1 及以上）。
+**下载：** [GitHub Releases](https://github.com/renwei0416-maker/BambooIME-WIN/releases) · [CNB Releases](https://cnb.cool/renwei.co/BambooIME-WIN/-/releases) —— 最新版本 **v0.0.8**（64 位 Windows 8.1 及以上）。
 
 ---
 
@@ -223,16 +223,16 @@ BambooIME 在 Windows 上有一个自己的设置中心（`BambooSettings.exe`�
 | GitHub Releases（主） | [renwei0416-maker/BambooIME-WIN/releases](https://github.com/renwei0416-maker/BambooIME-WIN/releases) |
 | CNB Releases（国内） | [renwei.co/BambooIME-WIN/releases](https://cnb.cool/renwei.co/BambooIME-WIN/-/releases) |
 
-最新版本 **v0.0.7**，安装文件 `BambooIME-0.0.7-setup.exe`：
+最新版本 **v0.0.8**，安装文件 `BambooIME-0.0.8-setup.exe`：
 
-- 大小：**57,442,200 字节**（约 54.8 MB）
-- SHA-256：`9db4d1534efbd7e7d3ef0127d9f0eaa10ecd4794cd2c1b0dc2a786bb7cc72fa1`
+- 大小：**57,070,176 字节**（约 54.4 MB）
+- SHA-256：`bc0a8afbb02cf4d366864305715ba7598d94cd1b04598e7f3acb1b2b6e6ca467`
 
-> **注意：** v0.0.7 安装包尚未做代码签名。首次运行若出现「Windows 已保护你的电脑」的 SmartScreen 提示，请先核对上面的文件名、大小与 SHA-256，再点击「更多信息 → 仍要运行」。
+> **注意：** v0.0.8 安装包尚未做代码签名。首次运行若出现「Windows 已保护你的电脑」的 SmartScreen 提示，请先核对上面的文件名、大小与 SHA-256，再点击「更多信息 → 仍要运行」。
 
 ### 安装步骤
 
-1. 双击 `BambooIME-0.0.7-setup.exe`（需要管理员权限），按提示完成安装。安装目录为 `%ProgramFiles%\BambooIME`；用户数据默认在 `%APPDATA%\BambooIME`，安装向导的「选择用户数据目录（可选）」页可指定其他已有文件夹。
+1. 双击 `BambooIME-0.0.8-setup.exe`（需要管理员权限），按提示完成安装。安装目录为 `%ProgramFiles%\BambooIME`；用户数据默认在 `%APPDATA%\BambooIME`，安装向导的「选择用户数据目录（可选）」页可指定其他已有文件夹。
 2. 安装结束页面可以勾选启动设置中心。首次启动会打开**输入配置向导**：依次选择输入方式（内置的五笔 86/98、郑码与万象拼音）、编码方式、辅助码与辅助码版本。只想用万象拼音基础版的全拼 / 双拼，辅助码选「不使用」即可；需要辅助码时向导会引导选择并下载对应的万象 Pro 变体（约 28–30 MB）。
 3. 按向导提示确认应用并部署。之后在 Windows 任务栏的语言栏或 `Win + 空格` 中选择「**BambooIME 苍竹输入法**」。
 4. 日常调整：从开始菜单打开「BambooIME 设置中心」，或在输入时点击状态条上的齿轮。改完设置保存后，按页面提示「重新部署」或重启输入法生效。
@@ -268,6 +268,7 @@ Windows 版源码以 [rime/weasel 0.18.0](https://github.com/rime/weasel)（上�
 
 | 版本 | 日期 | 说明 |
 | --- | --- | --- |
+| v0.0.8 | 2027-01-02 | 更新应用图标与中文 / 英文状态图标；改进方案部署备份与回滚，新增「清理备份」并自动清理超量备份 |
 | v0.0.7 | 2026-12-31 | 万象拼音部署自动生成混输与反查子方案补丁，编码跟随所选方案；修复双拼下混输与反查仍使用全拼编码 |
 | v0.0.6 | 2026-12-31 | 万象词库下载与词库管理；文曲星词包生成、默认显示 6 行；万象改为仅维护托管块；安装弹窗与设置页遮挡修复 |
 | v0.0.5 | 2026-12-28 | 外语学习、文曲星、自定义短语、打字练习；符号面板彩色表情与字体下载；万象方案更新备份；状态条改版与输入修复 |
@@ -275,6 +276,12 @@ Windows 版源码以 [rime/weasel 0.18.0](https://github.com/rime/weasel)（上�
 | v0.0.3 | 2026-12-25 | 全新 Fluent 设置中心与深色竹绿配色、输入统计、状态条总开关、双源更新检查 |
 | v0.0.2 | 2026-12-25 | 新增符号面板、手写板、剪贴板历史与截图 |
 | v0.0.1 | 2026-12-24 | 首个公开版本 |
+
+### 0.0.8 主要更新
+
+- **图标更新**：应用图标更换为圆角绿色 B 图标；中文 / 英文状态图标更换为黑底白字「中」/「A」样式。
+- **方案部署与备份**：覆盖方案前自动完整备份并校验，部署失败时自动恢复，成功后清理临时备份。
+- **备份管理**：方案备份只保留最新 1 份，体检修复备份与同名自定义补丁备份各保留最新 2 份；方案备份对话框新增「清理备份」。
 
 ### 0.0.7 主要更新
 
@@ -339,7 +346,7 @@ Windows 版源码以 [rime/weasel 0.18.0](https://github.com/rime/weasel)（上�
 
 ### 已知边界
 
-- v0.0.7 安装包尚未做代码签名，首次运行可能出现 SmartScreen 提示。
+- v0.0.8 安装包尚未做代码签名，首次运行可能出现 SmartScreen 提示。
 - 外语学习词库与 Noto Color Emoji 字体不随安装包分发，需在对应设置页按需下载（或导入本地文件）；文曲星内置 10 个词包。
 - 万象 LTS 语法模型与离线语音模型不随安装包分发，需在对应设置页按需下载。
 - 更新检查同时使用 GitHub 与 CNB 两个发布源（两者的 Release 中均提供 `update-win.json`），会自动选择可连接且较快的线路。

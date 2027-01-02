@@ -689,6 +689,7 @@ namespace BambooIME
         private readonly Button btnRestore = new Button();
         private readonly Button btnDelete = new Button();
         private readonly Button btnOpen = new Button();
+        private readonly Button btnCleanup = new Button();
         private readonly Button btnClose = new Button();
         private List<SchemeBackup> backups = new List<SchemeBackup>();
 
@@ -705,8 +706,8 @@ namespace BambooIME
             Controls.Add(new Label { Text = "方案目录：" + dir, Location = new Point(18, 14), Size = new Size(784, 20), AutoEllipsis = true });
             Controls.Add(new Label
             {
-                Text = "备份保存在方案目录下的 .backup-* 文件夹中。恢复前会先把当前状态自动备份一次，再以所选备份覆盖方案文件（备份目录本身不会被删除）。",
-                Location = new Point(18, 40), Size = new Size(784, 36), ForeColor = SystemColors.GrayText
+                Text = "备份保存在方案目录下的 .backup-* 文件夹中。恢复前会先把当前状态自动备份一次，再以所选备份覆盖方案文件（备份目录本身不会被删除）。方案备份只保留最新 1 份（含手动备份），体检修复备份保留最新 2 份。",
+                Location = new Point(18, 40), Size = new Size(784, 40), ForeColor = SystemColors.GrayText
             });
             list.Location = new Point(18, 84); list.Size = new Size(784, 310); list.IntegralHeight = false;
             list.Font = new Font("Microsoft YaHei UI", 9.5f);
@@ -718,8 +719,9 @@ namespace BambooIME
             btnRestore.Text = "恢复所选…"; btnRestore.Location = new Point(148, 440); btnRestore.Size = new Size(120, 34);
             btnDelete.Text = "删除所选…"; btnDelete.Location = new Point(278, 440); btnDelete.Size = new Size(120, 34);
             btnOpen.Text = "打开方案文件夹"; btnOpen.Location = new Point(408, 440); btnOpen.Size = new Size(150, 34);
+            btnCleanup.Text = "清理备份"; btnCleanup.Location = new Point(568, 440); btnCleanup.Size = new Size(120, 34);
             btnClose.Text = "关闭"; btnClose.Location = new Point(704, 440); btnClose.Size = new Size(98, 34); btnClose.DialogResult = DialogResult.Cancel;
-            Controls.AddRange(new Control[] { btnBackup, btnRestore, btnDelete, btnOpen, btnClose });
+            Controls.AddRange(new Control[] { btnBackup, btnRestore, btnDelete, btnOpen, btnCleanup, btnClose });
             CancelButton = btnClose;
 
             list.SelectedIndexChanged += delegate { UpdateButtons(); };
@@ -728,6 +730,7 @@ namespace BambooIME
             btnRestore.Click += delegate { RestoreSelected(); };
             btnDelete.Click += delegate { DeleteSelected(); };
             btnOpen.Click += delegate { RimeBridge.OpenFolder(packageDir); };
+            btnCleanup.Click += delegate { CleanupAllBackups(); };
             btnClose.Click += delegate { Close(); };
             RefreshList();
         }
@@ -737,6 +740,7 @@ namespace BambooIME
             bool has = list.SelectedIndex >= 0 && list.SelectedIndex < backups.Count;
             btnRestore.Enabled = has;
             btnDelete.Enabled = has;
+            btnCleanup.Enabled = backups.Count > 0;
         }
 
         private void RefreshList()
@@ -751,7 +755,7 @@ namespace BambooIME
             }
             list.EndUpdate();
             if (list.Items.Count > 0) list.SelectedIndex = 0;
-            lblStatus.Text = backups.Count == 0 ? "还没有备份。点击“立即备份”可把当前方案目录完整保存一份（手动备份不会被自动清理）。" : "共 " + backups.Count + " 个备份；被恢复的备份会保留。";
+            lblStatus.Text = backups.Count == 0 ? "还没有备份。点击“立即备份”可把当前方案目录完整保存一份。" : "共 " + backups.Count + " 个备份；方案备份只保留最新 1 份（含手动备份），体检修复备份保留最新 2 份。";
             UpdateButtons();
         }
 
@@ -818,6 +822,29 @@ namespace BambooIME
             try { SchemeBackups.Delete(packageDir, b.Dir); }
             catch (Exception ex) { MessageBox.Show(this, "删除失败：" + ex.Message, "删除备份", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
             RefreshList();
+        }
+
+        private void CleanupAllBackups()
+        {
+            if (backups.Count == 0)
+            {
+                MessageBox.Show(this, "没有可清理的备份。", "清理备份", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            int before = backups.Count;
+            DialogResult answer = MessageBox.Show(this, "删除方案目录中的全部 " + before + " 个备份（含体检修复备份）？此操作不可撤销。",
+                "清理备份", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return;
+            int removed = 0;
+            Cursor previous = Cursor; Cursor = Cursors.WaitCursor;
+            try { Application.DoEvents(); removed = SchemeBackups.CleanupAll(packageDir); }
+            catch (Exception ex) { Cursor = previous; MessageBox.Show(this, "清理失败：" + ex.Message, "清理备份", MessageBoxButtons.OK, MessageBoxIcon.Error); RefreshList(); return; }
+            finally { Cursor = previous; }
+            RefreshList();
+            string text = removed == before
+                ? "已删除 " + removed + " 个备份。"
+                : "已删除 " + removed + " 个备份，" + (before - removed) + " 个未能删除（可能正被占用），请查看列表。";
+            MessageBox.Show(this, text, "清理备份", MessageBoxButtons.OK, removed == before ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
     }
 

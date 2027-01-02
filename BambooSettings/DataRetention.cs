@@ -17,6 +17,8 @@ namespace BambooIME
         public const string BackupMarkerName = ".bamboo-backup.json";
         public const string BackupKindAuto = "auto";
         public const string BackupKindManual = "manual";
+        /// <summary>方案目录内体检修复备份的固定前缀（后接时间戳）。</summary>
+        public const string SchemeRepairBackupPrefix = ".backup-检测修复-";
         /// <summary>解压后的万象方案快照固定缓存目录名（位于 .bamboo\staging 下）。</summary>
         public const string SeedCacheName = "wanxiang-seed";
         public const string SeedTempPrefix = "wanxiang-seed-tmp-";
@@ -29,6 +31,10 @@ namespace BambooIME
         public const int DictRemoveBackupKeep = 2;
         public const int UserDictBackupKeep = 2;
         public const int SchemeBackupKeep = 1;
+        /// <summary>方案目录内体检修复备份（.backup-检测修复-*）保留的份数。</summary>
+        public const int SchemeRepairBackupKeep = 2;
+        /// <summary>方案目录内 *.custom.yaml.bak-* 补丁备份每个文件保留的份数。</summary>
+        public const int CustomPatchBackupKeep = 2;
         public const int ThemeBackupKeep = 1;
         public const int ThemeDeletedKeep = 3;
         public const int InstallerKeep = 2;
@@ -42,6 +48,7 @@ namespace BambooIME
         private static readonly Regex UserDictBackupDir = new Regex(@"^userdict-\d{8}-\d{6}-\d{3}(?:-\d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex SchemeBackupDir = new Regex(@"^(?<prefix>.+)-(?<stamp>\d{8}-\d{6}-\d{3})(?:-(?<seq>\d+))?$", RegexOptions.CultureInvariant);
         private static readonly Regex CustomPatchBackupFile = new Regex(@"^weasel\.custom\.(?<profile>.+)\.\d{8}-\d{6}-\d{3}\.yaml$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex CustomPatchBakFile = new Regex(@"^(?<file>.+\.custom\.yaml)\.bak-(?<stamp>\d{8}-\d{6})(?:-(?<seq>\d+))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex ThemeBackupFile = new Regex(@"^\d{8}-\d{6}-\d{3}-(?<rest>.+?)(?:\.\d+)?$", RegexOptions.CultureInvariant);
         private static readonly Regex ThemeSeedMetaBackupFile = new Regex(@"^Bamboo-before-seed-meta-\d{8}-\d{6}-\d{3}\.yaml$", RegexOptions.CultureInvariant);
         private static readonly Regex ThemeLegacyBackupDir = new Regex(@"^legacy-\d{8}-\d{6}-\d{3}$", RegexOptions.CultureInvariant);
@@ -169,7 +176,7 @@ namespace BambooIME
 
         // ============================================================ 入口
 
-        /// <summary>设置中心启动时调用：清理 .bamboo\backups、各方案 .backup-*、方案快照缓存与旧安装包。</summary>
+        /// <summary>设置中心启动时调用：清理 .bamboo\backups、各方案 .backup-* 与 *.custom.yaml.bak-*、方案快照缓存与旧安装包。</summary>
         public static int MaintainOnStartup(string root, string installerDir)
         {
             int removed = 0;
@@ -187,6 +194,7 @@ namespace BambooIME
                             if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                             if (Directory.GetFiles(dir.FullName, "*.schema.yaml", SearchOption.TopDirectoryOnly).Length == 0) continue;
                             removed += PruneSchemeBackups(dir.FullName);
+                            removed += PruneCustomPatchBackups(dir.FullName);
                         }
                         catch { }
                     }
@@ -373,7 +381,8 @@ namespace BambooIME
         // ============================================================ 方案目录内 .backup-*
 
         /// <summary>
-        /// 方案目录内的 .backup-*：带 auto 标记的保留最近 1 份；manual 标记、无标记（旧版）或标记不可读的保留。
+        /// 方案目录内的 .backup-*：体检修复备份（.backup-检测修复-*）保留最近 2 份，其余（自动、手动、无标记或标记不可读）合计保留最近 1 份。
+        /// 名称按时间戳编码，按名称降序即从新到旧。
         /// </summary>
         public static int PruneSchemeBackups(string profileDir)
         {
@@ -381,21 +390,53 @@ namespace BambooIME
             try
             {
                 if (string.IsNullOrEmpty(profileDir) || !Directory.Exists(profileDir)) return 0;
-                List<DirectoryInfo> autos = new List<DirectoryInfo>();
+                List<DirectoryInfo> regular = new List<DirectoryInfo>();
+                List<DirectoryInfo> repairs = new List<DirectoryInfo>();
                 foreach (DirectoryInfo dir in new DirectoryInfo(profileDir).GetDirectories())
                 {
                     try
                     {
                         if (!dir.Name.StartsWith(".backup-", StringComparison.Ordinal)) continue;
                         if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                        if (!string.Equals(ReadBackupKind(dir.FullName), BackupKindAuto, StringComparison.OrdinalIgnoreCase)) continue;
-                        autos.Add(dir);
+                        if (dir.Name.StartsWith(SchemeRepairBackupPrefix, StringComparison.Ordinal)) repairs.Add(dir);
+                        else regular.Add(dir);
                     }
                     catch { }
                 }
-                SortByNameDescending(autos, delegate(DirectoryInfo d) { return d.Name; });
-                for (int i = SchemeBackupKeep; i < autos.Count; i++)
-                    if (TryDeleteDirectory(autos[i].FullName)) removed++;
+                removed += PruneDirectoryList(regular, SchemeBackupKeep);
+                removed += PruneDirectoryList(repairs, SchemeRepairBackupKeep);
+            }
+            catch { }
+            return removed;
+        }
+
+        /// <summary>
+        /// 方案目录内的补丁备份 &lt;方案&gt;.custom.yaml.bak-时间戳[-序号]：同一个 .custom.yaml 只保留最近 2 份，
+        /// 其余按名称降序删除。设置中心其它位置（.bamboo\backups）的配色补丁备份不在此列。
+        /// </summary>
+        public static int PruneCustomPatchBackups(string profileDir)
+        {
+            int removed = 0;
+            try
+            {
+                if (string.IsNullOrEmpty(profileDir) || !Directory.Exists(profileDir)) return 0;
+                Dictionary<string, List<FileInfo>> groups = new Dictionary<string, List<FileInfo>>(StringComparer.OrdinalIgnoreCase);
+                foreach (FileInfo f in new DirectoryInfo(profileDir).GetFiles())
+                {
+                    Match m = CustomPatchBakFile.Match(f.Name);
+                    if (!m.Success) continue;
+                    string key = m.Groups["file"].Value;
+                    List<FileInfo> list;
+                    if (!groups.TryGetValue(key, out list)) { list = new List<FileInfo>(); groups[key] = list; }
+                    list.Add(f);
+                }
+                foreach (KeyValuePair<string, List<FileInfo>> pair in groups)
+                {
+                    List<FileInfo> list = pair.Value;
+                    SortByNameDescending(list, delegate(FileInfo f) { return f.Name; });
+                    for (int i = CustomPatchBackupKeep; i < list.Count; i++)
+                        if (TryDeleteFile(list[i].FullName)) removed++;
+                }
             }
             catch { }
             return removed;

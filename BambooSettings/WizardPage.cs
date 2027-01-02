@@ -415,7 +415,7 @@ namespace BambooIME
                 "输入方案：" + outcome.SchemaId + "\r\n" +
                 "已" + action + "，写入 default.custom.yaml 与 user.yaml，设为当前方案并完成重新部署。\r\n" +
                 "方案包目录：" + outcome.PackageDir +
-                (string.IsNullOrEmpty(outcome.BackupDir) ? "" : "\r\n原方案包备份：" + outcome.BackupDir);
+                (string.IsNullOrEmpty(outcome.BackupDir) ? "" : "\r\n临时备份未能自动清理，仍保留在：" + outcome.BackupDir);
             // 部署会把数据根里的当前方案与配置改成新值。主窗体保存的 State 是进入
             // 设置中心时读取的快照；若只更新向导文字，之后打开概览仍显示旧方案。
             // 在完成页保留部署结果的同时重读快照，其他页面重建时就会立即看到新当前方案。
@@ -519,12 +519,13 @@ namespace BambooIME
                 "方案包：wanxiang-base（万象 Base）\r\n" +
                 "编码：" + EncodingLabel() + "\r\n辅助码：不使用\r\n\r\n" +
                 (exists
-                    ? "数据目录中已有 wanxiang-base。部署前会完整备份并清空 build 缓存，再用内置文件覆盖方案文件；你添加的 custom/ 文件与用户词库会保留。\r\n\r\n"
+                    ? "将重新部署，会覆盖方案，如有需要请先自行备份，非方案文件不会覆盖。\r\n\r\n" +
+                      "覆盖前会自动完整备份并校验原方案（含你添加的 custom/ 文件与用户词库），清空 build 缓存后用内置文件覆盖方案文件；部署成功后自动删除这份临时备份，部署失败时会用它自动恢复。\r\n\r\n"
                     : "会在数据目录中新建 wanxiang-base。\r\n\r\n") +
                 "随后写入配置，把 wanxiang-base 设为当前方案并重新部署。全程不联网，期间输入法会短暂不可用。\r\n\r\n继续吗？",
                 "确认部署万象 Base", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
             if (confirm != DialogResult.OK) return;
-            RunLocalInstall(WanxiangCatalog.BaseId, WanxiangCatalog.AuxNone, "", "Base", "不使用", false);
+            RunLocalInstall(WanxiangCatalog.BaseId, WanxiangCatalog.AuxNone, "", "Base", "不使用", exists);
         }
 
         private void RunLocalInstall(string targetId, int aux, string auxCode, string kind, string auxLabel, bool existing)
@@ -565,7 +566,7 @@ namespace BambooIME
                 "编码：" + EncodingLabel() + "　·　辅助码：" + auxText + "\r\n" +
                 "已从安装包内置快照在本地" + (kind == "Pro" ? "生成" : "渲染") + "并写入 " + result.TargetDir +
                 "（共 " + result.FilesWritten + " 个文件），写入 " + result.SchemaId + ".custom.yaml 与 default.custom.yaml，设为当前方案并完成重新部署。\r\n" +
-                (existing && !string.IsNullOrEmpty(result.BackupDir) ? "原方案备份：" + result.BackupDir : "全程未联网。");
+                (string.IsNullOrEmpty(result.BackupDir) ? "全程未联网。" : "临时备份未能自动清理，仍保留在：" + result.BackupDir);
             Form.State = DataStore.LoadState();
             _step = 4;
             RebuildBody();
@@ -673,7 +674,7 @@ namespace BambooIME
             CardPanel tips = NewCard(174);
             AddLabel(tips, "本地生成说明", 10f, true, P.Text, 24, 16);
             AddWrap(tips, "点击按钮后会按所选编码与辅助码，从内置快照生成 7 份内置词库与 BambooUpdate 的 Pro 辅助码词库（.pro）和对应的拆分表，再写入 wanxiang-pro，随后切换并部署。\r\n" +
-                "wanxiang-pro 已存在时，会先停止输入法服务、完整备份、清空 build，再用生成结果覆盖方案文件；你添加的 custom/ 文件、*.custom.yaml 与用户词库会保留。\r\n" +
+                "wanxiang-pro 已存在时，会先停止输入法服务、完整备份、清空 build，再用生成结果覆盖方案文件；部署成功后自动删除临时备份，失败时自动恢复；你添加的 custom/ 文件、*.custom.yaml 与用户词库会保留。\r\n" +
                 "自定义辅助码使用导入 YAML 中的字→读法注入词库；没有部件拆分源，因此拆分表只填读法，不伪造部件。导入副本单独保存在数据根 .bamboo/aux-codes，不会随 Pro 重建或升级被覆盖。\r\n" +
                 "辅助码版本已写入词库，之后要换版本需要重新运行本向导生成；编码与直接/间接方式由配置控制。", 9f, false, P.Muted, 24, 40, 600);
 
@@ -724,7 +725,8 @@ namespace BambooIME
                 "编码：" + EncodingLabel() + "\r\n" +
                 "辅助码：" + AuxName(_aux) + " · " + chosen.Name + "\r\n\r\n" +
                 (exists
-                    ? "数据目录中已有 wanxiang-pro。生成前会停止输入法服务、完整备份并校验原方案，再清空 build，用生成结果覆盖方案文件；你添加的 custom/ 文件、*.custom.yaml 与用户词库会保留。\r\n\r\n"
+                    ? "将重新部署，会覆盖方案，如有需要请先自行备份，非方案文件不会覆盖。\r\n\r\n" +
+                      "生成前会停止输入法服务，完整备份并校验原方案（含你添加的 custom/ 文件、*.custom.yaml 与用户词库），清空 build 后用生成结果覆盖方案文件；部署成功后自动删除这份临时备份，部署失败时会用它自动恢复。\r\n\r\n"
                     : "会在数据目录中新建 wanxiang-pro。\r\n\r\n") +
                 "随后写入配置，把 wanxiang-pro 设为当前方案并重新部署。全程不联网，期间输入法会短暂不可用。\r\n\r\n继续吗？",
                 "确认生成并部署万象 Pro", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
